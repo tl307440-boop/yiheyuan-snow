@@ -1,0 +1,64 @@
+[gd_scene load_steps=10 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/kunming_lake.gd" id="1_lake_script"]
+[ext_resource type="Shader" path="res://assets/shaders/frozen_lake.gdshader" id="2_lake_shader"]
+[ext_resource type="Texture2D" path="res://assets/textures/environment/tex_kunming_ice.jpeg" id="3_ice_tex"]
+[ext_resource type="Texture2D" path="res://assets/textures/environment/tex_kunming_ice_normal.png" id="4_ice_nor"]
+[ext_resource type="Texture2D" path="res://assets/textures/environment/tex_kunming_ice_roughness.png" id="5_ice_rgh"]
+[ext_resource type="Texture2D" path="res://assets/textures/pbr/snow/snow_nor_gl.png" id="6_snow_nor"]
+[ext_resource type="Texture2D" path="res://assets/textures/pbr/snow/snow_rough.png" id="7_snow_rgh"]
+
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_lake"]
+shader = ExtResource("2_lake_shader")
+shader_parameter/ice_texture = ExtResource("3_ice_tex")
+shader_parameter/normal_texture = ExtResource("4_ice_nor")
+shader_parameter/normal_scale = 0.9
+shader_parameter/roughness_texture = ExtResource("5_ice_rgh")
+shader_parameter/snow_normal_texture = ExtResource("6_snow_nor")
+shader_parameter/snow_normal_scale = 0.8
+shader_parameter/snow_detail_scale = 0.18
+shader_parameter/snow_roughness_texture = ExtResource("7_snow_rgh")
+shader_parameter/sun_tint = Color(0.8, 0.87, 0.96, 1)
+shader_parameter/night_factor = 0.0
+shader_parameter/ice_scale = 0.118
+shader_parameter/macro_ice_scale = 0.034
+shader_parameter/drift_scale = 0.026
+shader_parameter/ice_roughness = 0.042
+shader_parameter/snow_roughness = 0.96
+shader_parameter/snow_coverage = 0.34
+shader_parameter/ice_contrast = 1.52
+shader_parameter/snow_softness = 0.072
+shader_parameter/shore_snow_strength = 1.0
+shader_parameter/shore_snow_width = 4.6
+shader_parameter/crack_visibility = 1.64
+shader_parameter/deep_ice_color = Color(0.018, 0.046, 0.092, 1)
+shader_parameter/shallow_ice_color = Color(0.046, 0.102, 0.176, 1)
+
+[sub_resource type="PlaneMesh" id="PlaneMesh_lake"]
+size = Vector2(800, 750)
+subdivide_width = 512
+subdivide_depth = 512
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_lake"]
+size = Vector3(800, 0.4, 750)
+
+[node name="KunmingLake" type="Node3D"]
+script = ExtResource("1_lake_script")
+
+[node name="LakeSurface" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 200, -1.2, -175)
+cast_shadow = 0
+mesh = SubResource("PlaneMesh_lake")
+surface_material_override/0 = SubResource("ShaderMaterial_lake")
+
+[node name="LakeCollision" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 200, -1.4, -175)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="LakeCollision"]
+shape = SubResource("BoxShape3D_lake")
+
+[node name="SeventeenArchBridge" type="Node3D" parent="."]
+transform = Transform3D(0.829038, 0, -0.559193, 0, 1, 0, 0.559193, 0, 0.829038, 140, -1.2, -195)
+
+[node name="WesternHills" type="Node3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -1.2, 0)

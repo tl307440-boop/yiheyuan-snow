@@ -1,0 +1,65 @@
+[gd_scene load_steps=15 format=3]
+
+[ext_resource type="Script" path="res://scripts/main.gd" id="1_main"]
+[ext_resource type="PackedScene" path="res://scenes/world/atmosphere_rig.tscn" id="2_atmo"]
+[ext_resource type="PackedScene" path="res://scenes/world/kunming_lake.tscn" id="3_lake"]
+[ext_resource type="PackedScene" path="res://scenes/world/longevity_hill.tscn" id="4_hill"]
+[ext_resource type="PackedScene" path="res://scenes/world/long_corridor.tscn" id="5_corridor"]
+[ext_resource type="PackedScene" path="res://scenes/world/lakeside_promenade.tscn" id="6_promenade"]
+[ext_resource type="PackedScene" path="res://scenes/world/marble_boat_pier.tscn" id="7_pier"]
+[ext_resource type="PackedScene" path="res://scenes/world/bridge_approach.tscn" id="8_bridge"]
+[ext_resource type="PackedScene" path="res://scenes/world/snowman_spot.tscn" id="9_snowman"]
+[ext_resource type="PackedScene" path="res://scenes/player/player_walker.tscn" id="10_player"]
+[ext_resource type="Script" path="res://scripts/audio/soundscape_manager.gd" id="11_soundscape"]
+[ext_resource type="PackedScene" path="res://scenes/ui/minimal_hud.tscn" id="12_hud"]
+[ext_resource type="Script" path="res://scripts/player/bench_sit_controller.gd" id="13_bench"]
+[ext_resource type="PackedScene" path="res://scenes/ui/photo_journal.tscn" id="14_journal"]
+
+[node name="Main" type="Node3D"]
+script = ExtResource("1_main")
+
+[node name="AtmosphereRig" parent="." instance=ExtResource("2_atmo")]
+long_corridor_path = NodePath("../LongCorridor")
+longevity_hill_path = NodePath("../LongevityHill")
+kunming_lake_path = NodePath("../KunmingLake")
+marble_boat_pier_path = NodePath("../MarbleBoatPier")
+
+[node name="KunmingLake" parent="." instance=ExtResource("3_lake")]
+
+[node name="LongevityHill" parent="." instance=ExtResource("4_hill")]
+
+[node name="LongCorridor" parent="." instance=ExtResource("5_corridor")]
+
+[node name="LakesidePromenade" parent="." instance=ExtResource("6_promenade")]
+
+[node name="MarbleBoatPier" parent="." instance=ExtResource("7_pier")]
+
+[node name="BridgeApproach" parent="." instance=ExtResource("8_bridge")]
+
+[node name="SnowmanSpot" parent="." instance=ExtResource("9_snowman")]
+walker_path = NodePath("../PlayerWalker")
+
+[node name="PlayerWalker" parent="." instance=ExtResource("10_player")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+
+[node name="BenchSitController" type="Node" parent="."]
+script = ExtResource("13_bench")
+walker_path = NodePath("../PlayerWalker")
+long_corridor_path = NodePath("../LongCorridor")
+atmosphere_path = NodePath("../AtmosphereRig")
+photo_mode_path = NodePath("../PlayerWalker/PhotoModeController")
+
+[node name="SoundscapeManager" type="Node" parent="."]
+script = ExtResource("11_soundscape")
+walker_path = NodePath("../PlayerWalker")
+atmosphere_path = NodePath("../AtmosphereRig")
+
+[node name="MinimalHUD" parent="." instance=ExtResource("12_hud")]
+atmosphere_path = NodePath("../AtmosphereRig")
+walker_path = NodePath("../PlayerWalker")
+photo_mode_path = NodePath("../PlayerWalker/PhotoModeController")
+bench_sit_path = NodePath("../BenchSitController")
+
+[node name="PhotoJournal" parent="." instance=ExtResource("14_journal")]
+photo_mode_path = NodePath("../PlayerWalker/PhotoModeController")
+walker_path = NodePath("../PlayerWalker")

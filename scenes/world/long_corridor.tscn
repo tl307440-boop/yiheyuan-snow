@@ -1,0 +1,127 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/long_corridor.gd" id="1_corridor"]
+[ext_resource type="PackedScene" path="res://scenes/modular/corridor_bay_standard.tscn" id="2_bay_std"]
+[ext_resource type="PackedScene" path="res://scenes/modular/corridor_bay_lantern.tscn" id="3_bay_lan"]
+[ext_resource type="PackedScene" path="res://scenes/modular/corridor_pavilion.tscn" id="4_pavilion"]
+
+[node name="LongCorridor" type="Node3D"]
+script = ExtResource("1_corridor")
+initial_lantern_intensity = 0.35
+
+[node name="Bay_00" parent="." instance=ExtResource("2_bay_std")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2)
+include_front_columns = true
+include_back_columns = true
+open_right_side = false
+use_alt_beam_texture = false
+include_front_gable = true
+bay_seed = 0
+
+[node name="Bay_01" parent="." instance=ExtResource("3_bay_lan")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -2)
+include_front_columns = false
+include_back_columns = true
+open_right_side = false
+use_alt_beam_texture = true
+bay_seed = 1
+
+[node name="Bay_02" parent="." instance=ExtResource("2_bay_std")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -6)
+include_front_columns = false
+include_back_columns = true
+open_right_side = false
+use_alt_beam_texture = false
+bay_seed = 2
+
+[node name="Bay_03_Open" parent="." instance=ExtResource("3_bay_lan")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -10)
+include_front_columns = false
+include_back_columns = true
+open_right_side = true
+use_alt_beam_texture = true
+bay_seed = 3
+
+[node name="Bay_04" parent="." instance=ExtResource("2_bay_std")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -14)
+include_front_columns = false
+include_back_columns = true
+open_right_side = false
+use_alt_beam_texture = false
+bay_seed = 4
+
+[node name="Bay_05" parent="." instance=ExtResource("3_bay_lan")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -18)
+include_front_columns = false
+include_back_columns = true
+open_right_side = false
+use_alt_beam_texture = true
+bay_seed = 5
+
+[node name="Bay_06" parent="." instance=ExtResource("2_bay_std")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -22)
+include_front_columns = false
+include_back_columns = true
+open_right_side = false
+use_alt_beam_texture = false
+bay_seed = 6
+
+[node name="Bay_07" parent="." instance=ExtResource("3_bay_lan")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -26)
+include_front_columns = false
+include_back_columns = true
+open_right_side = false
+use_alt_beam_texture = true
+bay_seed = 7
+
+[node name="Bay_08_Open" parent="." instance=ExtResource("2_bay_std")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -30)
+include_front_columns = false
+include_back_columns = true
+open_right_side = true
+use_alt_beam_texture = false
+bay_seed = 8
+
+[node name="Bay_09" parent="." instance=ExtResource("3_bay_lan")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -34)
+include_front_columns = false
+include_back_columns = true
+open_right_side = false
+use_alt_beam_texture = true
+bay_seed = 9
+
+[node name="Bay_10" parent="." instance=ExtResource("2_bay_std")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -38)
+include_front_columns = false
+include_back_columns = true
+open_right_side = false
+use_alt_beam_texture = false
+bay_seed = 10
+
+[node name="Bay_11" parent="." instance=ExtResource("3_bay_lan")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -42)
+include_front_columns = false
+include_back_columns = true
+open_right_side = false
+use_alt_beam_texture = true
+bay_seed = 11
+
+[node name="Bay_12" parent="." instance=ExtResource("2_bay_std")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -46)
+include_front_columns = false
+include_back_columns = true
+open_right_side = false
+use_alt_beam_texture = false
+bay_seed = 12
+
+[node name="Bay_13_Open" parent="." instance=ExtResource("3_bay_lan")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -50)
+include_front_columns = false
+include_back_columns = true
+open_right_side = true
+use_alt_beam_texture = true
+bay_seed = 13
+
+[node name="EndPavilion" parent="." instance=ExtResource("4_pavilion")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -55)
+bay_seed = 99

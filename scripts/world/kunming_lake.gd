@@ -1,0 +1,1011 @@
+extends Node3D
+## Frozen Kunming Lake, 17-Arch Bridge (十七孔桥) silhouette, and encircling Western Hills (西山).
+## Exposes `set_atmosphere_tint(sun_color: Color, night_factor: float) -> void` for AtmosphereController.
+
+const SNOW_SHADER_PATH := "res://assets/shaders/snow_accumulate.gdshader"
+const LAKE_SHADER_PATH := "res://assets/shaders/frozen_lake.gdshader"
+const ICE_TEX_PATH := "res://assets/textures/environment/tex_kunming_ice.jpeg"
+const ICE_NOR_PATH := "res://assets/textures/environment/tex_kunming_ice_normal.png"
+const ICE_RGH_PATH := "res://assets/textures/environment/tex_kunming_ice_roughness.png"
+const SNOW_DIFF_PATH := "res://assets/textures/pbr/snow/snow_diff.jpg"
+const SNOW_NOR_PATH := "res://assets/textures/pbr/snow/snow_nor_gl.png"
+const SNOW_RGH_PATH := "res://assets/textures/pbr/snow/snow_rough.png"
+const GRANITE_DIFF_PATH := "res://assets/textures/pbr/granite/granite_diff.jpg"
+const GRANITE_NOR_PATH := "res://assets/textures/pbr/granite/granite_nor_gl.png"
+const GRANITE_RGH_PATH := "res://assets/textures/pbr/granite/granite_rough.png"
+const FOREST_DIFF_PATH := "res://assets/textures/pbr/forest_ground/forest_ground_diff_2k.jpg"
+const FOREST_NOR_PATH := "res://assets/textures/pbr/forest_ground/forest_ground_nor_gl_2k.jpg"
+const FOREST_RGH_PATH := "res://assets/textures/pbr/forest_ground/forest_ground_rough_2k.jpg"
+const ROCK_DIFF_PATH := "res://assets/textures/pbr/rock_cliff/rock_cliff_diff_2k.jpg"
+const ROCK_NOR_PATH := "res://assets/textures/pbr/rock_cliff/rock_cliff_nor_gl_2k.jpg"
+const ROCK_RGH_PATH := "res://assets/textures/pbr/rock_cliff/rock_cliff_rough_2k.jpg"
+
+@onready var _lake_surface: MeshInstance3D = $LakeSurface
+@onready var _lake_collision: StaticBody3D = $LakeCollision
+@onready var _bridge_root: Node3D = $SeventeenArchBridge
+@onready var _hills_root: Node3D = $WesternHills
+
+var _lake_mat: ShaderMaterial
+var _snow_shader: Shader
+var _tex_snow_diff: Texture2D
+var _tex_snow_nor: Texture2D
+var _tex_snow_rgh: Texture2D
+var _tex_granite_diff: Texture2D
+var _tex_granite_nor: Texture2D
+var _tex_granite_rgh: Texture2D
+var _tex_forest_diff: Texture2D
+var _tex_forest_nor: Texture2D
+var _tex_forest_rgh: Texture2D
+var _tex_rock_diff: Texture2D
+var _tex_rock_nor: Texture2D
+var _tex_rock_rgh: Texture2D
+var _hill_materials: Array[ShaderMaterial] = []
+var _bridge_glow_mat: StandardMaterial3D
+var _pavilion_glow_mat: StandardMaterial3D
+var _bridge_lights: Array[OmniLight3D] = []
+var _bridge_light_base_energies: Array[float] = []
+
+var _current_sun_color: Color = Color(1.0, 0.86, 0.70)
+var _current_night_factor: float = 0.0
+
+
+func _ready() -> void:
+	if _lake_collision != null:
+		_lake_collision.set_meta("surface_type", "snow")
+		_lake_collision.set_meta("ice_surface", true)
+		_lake_collision.add_to_group("ice_surface")
+
+	_snow_shader = load(SNOW_SHADER_PATH) as Shader
+	_load_pbr_textures()
+	_setup_lake_material()
+	_build_seventeen_arch_bridge()
+	_build_western_hills()
+	set_atmosphere_tint(_current_sun_color, _current_night_factor)
+
+
+func _load_tex_safe(path: String) -> Texture2D:
+	if ResourceLoader.exists(path):
+		return load(path) as Texture2D
+	return null
+
+
+func _load_pbr_textures() -> void:
+	_tex_snow_diff = _load_tex_safe(SNOW_DIFF_PATH)
+	_tex_snow_nor = _load_tex_safe(SNOW_NOR_PATH)
+	_tex_snow_rgh = _load_tex_safe(SNOW_RGH_PATH)
+	_tex_granite_diff = _load_tex_safe(GRANITE_DIFF_PATH)
+	_tex_granite_nor = _load_tex_safe(GRANITE_NOR_PATH)
+	_tex_granite_rgh = _load_tex_safe(GRANITE_RGH_PATH)
+	_tex_forest_diff = _load_tex_safe(FOREST_DIFF_PATH)
+	_tex_forest_nor = _load_tex_safe(FOREST_NOR_PATH)
+	_tex_forest_rgh = _load_tex_safe(FOREST_RGH_PATH)
+	_tex_rock_diff = _load_tex_safe(ROCK_DIFF_PATH)
+	_tex_rock_nor = _load_tex_safe(ROCK_NOR_PATH)
+	_tex_rock_rgh = _load_tex_safe(ROCK_RGH_PATH)
+
+
+func set_atmosphere_tint(sun_color: Color, night_factor: float) -> void:
+	_current_sun_color = sun_color
+	_current_night_factor = clampf(night_factor, 0.0, 1.0)
+
+	if _lake_mat != null:
+		_lake_mat.set_shader_parameter("sun_tint", Vector3(sun_color.r, sun_color.g, sun_color.b))
+		_lake_mat.set_shader_parameter("night_factor", _current_night_factor)
+	var detail := get_parent().find_child("PlayIceDetail", true, false) as MeshInstance3D if get_parent() != null else null
+	if detail != null and detail.material_override is ShaderMaterial:
+		(detail.material_override as ShaderMaterial).set_shader_parameter("sun_tint", Vector3(sun_color.r, sun_color.g, sun_color.b))
+		(detail.material_override as ShaderMaterial).set_shader_parameter("night_factor", _current_night_factor)
+
+	# Harmonize distant Western Hills snow & slope hue with time of day
+	var day_snow := Color(0.90, 0.93, 0.98).lerp(Color(
+		clampf(sun_color.r * 0.96, 0.4, 1.0),
+		clampf(sun_color.g * 0.93, 0.4, 1.0),
+		clampf(sun_color.b * 0.94, 0.4, 1.0)
+	), 0.28)
+	var night_snow := Color(0.30, 0.39, 0.54)
+	var hill_snow := day_snow.lerp(night_snow, _current_night_factor)
+	for hmat in _hill_materials:
+		if hmat != null:
+			hmat.set_shader_parameter("snow_color", Vector3(hill_snow.r, hill_snow.g, hill_snow.b))
+
+	# Subtle warm golden glow tucked inside 17-Arch Bridge vaults & end pavilions at night
+	var glow_t := _smoothstep(0.30, 0.94, _current_night_factor)
+	if _bridge_glow_mat != null:
+		_bridge_glow_mat.emission_enabled = glow_t > 0.005
+		_bridge_glow_mat.emission_energy_multiplier = lerpf(0.0, 1.55, glow_t)
+	if _pavilion_glow_mat != null:
+		_pavilion_glow_mat.emission_enabled = glow_t > 0.005
+		_pavilion_glow_mat.emission_energy_multiplier = lerpf(0.0, 2.4, glow_t)
+
+	for i in range(_bridge_lights.size()):
+		var light := _bridge_lights[i]
+		if light != null:
+			light.visible = glow_t > 0.01
+			light.light_energy = _bridge_light_base_energies[i] * glow_t
+
+
+func _setup_lake_material() -> void:
+	if _lake_surface == null:
+		return
+	var existing := _lake_surface.get_surface_override_material(0)
+	if existing is ShaderMaterial:
+		_lake_mat = existing as ShaderMaterial
+	else:
+		_lake_mat = ShaderMaterial.new()
+		_lake_mat.shader = load(LAKE_SHADER_PATH) as Shader
+		_lake_mat.set_shader_parameter("ice_texture", load(ICE_TEX_PATH) as Texture2D)
+		_lake_surface.set_surface_override_material(0, _lake_mat)
+
+	# Ensure V2.1 PBR normal/roughness/snow maps are wired onto the lake shader
+	var ice_nor := _load_tex_safe(ICE_NOR_PATH)
+	var ice_rgh := _load_tex_safe(ICE_RGH_PATH)
+	if ice_nor != null:
+		_lake_mat.set_shader_parameter("normal_texture", ice_nor)
+		_lake_mat.set_shader_parameter("normal_scale", 0.62)
+	if ice_rgh != null:
+		_lake_mat.set_shader_parameter("roughness_texture", ice_rgh)
+	if _tex_snow_nor != null:
+		_lake_mat.set_shader_parameter("snow_normal_texture", _tex_snow_nor)
+		_lake_mat.set_shader_parameter("snow_normal_scale", 1.72)
+		_lake_mat.set_shader_parameter("snow_detail_scale", 0.22)
+		_lake_mat.set_shader_parameter("ice_roughness", 0.034)
+		_lake_mat.set_shader_parameter("snow_roughness", 0.97)
+		_lake_mat.set_shader_parameter("ice_scale", 0.118)
+		_lake_mat.set_shader_parameter("macro_ice_scale", 0.034)
+		_lake_mat.set_shader_parameter("snow_coverage", 0.28)
+		_lake_mat.set_shader_parameter("ice_contrast", 1.82)
+		_lake_mat.set_shader_parameter("snow_softness", 0.042)
+		_lake_mat.set_shader_parameter("snow_normal_scale", 1.92)
+		_lake_mat.set_shader_parameter("snow_glint_strength", 0.92)
+		_lake_mat.set_shader_parameter("shore_snow_strength", 0.82)
+		_lake_mat.set_shader_parameter("shore_snow_width", 4.6)
+		_lake_mat.set_shader_parameter("crack_visibility", 0.92)
+		_lake_mat.set_shader_parameter("deep_ice_color", Color(0.001, 0.006, 0.018))
+		_lake_mat.set_shader_parameter("shallow_ice_color", Color(0.006, 0.022, 0.052))
+		_lake_mat.set_shader_parameter("snow_roughness", 0.97)
+		_lake_mat.set_shader_parameter("ice_roughness", 0.034)
+	if _tex_snow_diff != null:
+		_lake_mat.set_shader_parameter("snow_albedo_texture", _tex_snow_diff)
+	if _tex_snow_rgh != null:
+		_lake_mat.set_shader_parameter("snow_roughness_texture", _tex_snow_rgh)
+
+
+func _make_snow_material(
+	base_col: Color,
+	roughness_v: float,
+	snow_amt: float,
+	snow_thresh: float = 0.48,
+	snow_soft: float = 0.24,
+	noise_sc: float = 0.25,
+	glint: float = 0.14,
+	albedo_tex: Texture2D = null,
+	normal_tex: Texture2D = null,
+	rough_tex: Texture2D = null,
+	uv_sc: Vector2 = Vector2(1.0, 1.0),
+	nor_sc: float = 0.85,
+	snow_uv_sc: float = 0.22,
+	snow_nor_sc: float = 0.65
+) -> Material:
+	if _snow_shader == null:
+		var fallback := StandardMaterial3D.new()
+		fallback.albedo_color = base_col
+		fallback.roughness = roughness_v
+		return fallback
+	var mat := ShaderMaterial.new()
+	mat.shader = _snow_shader
+	mat.set_shader_parameter("albedo_color", base_col)
+	mat.set_shader_parameter("roughness_val", roughness_v)
+	mat.set_shader_parameter("uv_scale", uv_sc)
+	mat.set_shader_parameter("snow_amount", snow_amt)
+	mat.set_shader_parameter("snow_threshold", snow_thresh)
+	mat.set_shader_parameter("snow_softness", snow_soft)
+	mat.set_shader_parameter("snow_color", Vector3(0.92, 0.95, 0.99))
+	mat.set_shader_parameter("glint_strength", glint)
+	mat.set_shader_parameter("noise_scale", noise_sc)
+	if albedo_tex != null:
+		mat.set_shader_parameter("albedo_texture", albedo_tex)
+	if normal_tex != null:
+		mat.set_shader_parameter("normal_texture", normal_tex)
+		mat.set_shader_parameter("normal_scale", nor_sc)
+	if rough_tex != null:
+		mat.set_shader_parameter("roughness_texture", rough_tex)
+	if _tex_snow_diff != null:
+		mat.set_shader_parameter("snow_albedo_texture", _tex_snow_diff)
+	if _tex_snow_nor != null:
+		mat.set_shader_parameter("snow_normal_texture", _tex_snow_nor)
+		mat.set_shader_parameter("snow_normal_scale", snow_nor_sc)
+		mat.set_shader_parameter("snow_uv_scale", snow_uv_sc)
+	if _tex_snow_rgh != null:
+		mat.set_shader_parameter("snow_roughness_texture", _tex_snow_rgh)
+	return mat
+
+
+# ------------------------------------------------------------------------------
+# 17-Arch Bridge (十七孔桥) + End Abutment Islets & Kuoru-style Pavilion
+# ------------------------------------------------------------------------------
+
+func _bridge_deck_y(x: float, half_len: float) -> float:
+	var nx := clampf(absf(x) / half_len, 0.0, 1.0)
+	return 2.5 + 5.7 * pow(cos(nx * PI * 0.5), 1.32)
+
+
+func _build_seventeen_arch_bridge() -> void:
+	if _bridge_root == null:
+		return
+	for c in _bridge_root.get_children():
+		c.queue_free()
+	_bridge_lights.clear()
+	_bridge_light_base_energies.clear()
+
+	# Warm weathered granite-limestone PBR masonry for 17-Arch Bridge arches & balustrades
+	var stone_mat := _make_snow_material(
+		Color(1.06, 1.02, 0.94), 0.92, 0.78, 0.56, 0.22, 0.34, 0.16,
+		_tex_granite_diff, _tex_granite_nor, _tex_granite_rgh, Vector2(2.0, 2.0), 0.80, 0.26, 0.65
+	)
+	var deck_mat := _make_snow_material(
+		Color(0.95, 0.93, 0.89), 0.92, 0.92, 0.40, 0.25, 0.28, 0.20,
+		_tex_granite_diff, _tex_granite_nor, _tex_granite_rgh, Vector2(2.0, 2.0), 0.65, 0.24, 0.75
+	)
+	var vault_mat := StandardMaterial3D.new()
+	vault_mat.albedo_color = Color(0.94, 0.88, 0.78)
+	vault_mat.roughness = 0.92
+	if _tex_granite_diff != null:
+		vault_mat.albedo_texture = _tex_granite_diff
+		vault_mat.uv1_scale = Vector3(2.0, 2.0, 2.0)
+	if _tex_granite_nor != null:
+		vault_mat.normal_enabled = true
+		vault_mat.normal_texture = _tex_granite_nor
+		vault_mat.normal_scale = 0.75
+	if _tex_granite_rgh != null:
+		vault_mat.roughness_texture = _tex_granite_rgh
+
+	_bridge_glow_mat = StandardMaterial3D.new()
+	_bridge_glow_mat.albedo_color = Color(0.32, 0.24, 0.16)
+	_bridge_glow_mat.roughness = 0.6
+	_bridge_glow_mat.emission = Color(1.0, 0.78, 0.40)
+	_bridge_glow_mat.emission_enabled = false
+	_bridge_glow_mat.emission_energy_multiplier = 0.0
+
+	_pavilion_glow_mat = StandardMaterial3D.new()
+	_pavilion_glow_mat.albedo_color = Color(0.38, 0.22, 0.12)
+	_pavilion_glow_mat.roughness = 0.5
+	_pavilion_glow_mat.emission = Color(1.0, 0.80, 0.42)
+	_pavilion_glow_mat.emission_enabled = false
+	_pavilion_glow_mat.emission_energy_multiplier = 0.0
+
+	# Compute exact positions & spans for 17 symmetric arches (i = -8 .. +8)
+	var spans: Array[float] = []
+	var piers: Array[float] = []
+	for idx in range(17):
+		var dist_center := absi(idx - 8)
+		spans.append(6.1 - 0.28 * float(dist_center))
+	for p in range(18):
+		var dist_center_p := absf(float(p) - 8.5)
+		piers.append(1.36 - 0.032 * dist_center_p)
+
+	var total_arch_run := 0.0
+	for s in spans:
+		total_arch_run += s
+	for pw in piers:
+		total_arch_run += pw
+
+	var abutment_len := 7.5
+	var total_len := total_arch_run + abutment_len * 2.0
+	var half_len := total_len * 0.5
+	var half_w := 3.6 # Bridge total width = 7.2m
+
+	var st_stone := SurfaceTool.new()
+	st_stone.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_vault := SurfaceTool.new()
+	st_vault.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_deck := SurfaceTool.new()
+	st_deck.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_glow := SurfaceTool.new()
+	st_glow.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var x_cursor := -total_arch_run * 0.5
+
+	# Build left & right stone abutments sloping smoothly down to islets
+	_add_bridge_abutment(st_stone, st_deck, -half_len, x_cursor, half_len, half_w)
+	_add_bridge_abutment(st_stone, st_deck, total_arch_run * 0.5, half_len, half_len, half_w)
+
+	# Build 18 stone piers and 17 semicircular stone arches + inner vaults
+	for idx in range(17):
+		var pw := piers[idx]
+		var pier_x0 := x_cursor
+		var pier_x1 := x_cursor + pw
+		_add_bridge_pier(st_stone, st_deck, pier_x0, pier_x1, half_len, half_w)
+		x_cursor = pier_x1
+
+		var sp := spans[idx]
+		var ax0 := x_cursor
+		var ax1 := x_cursor + sp
+		var a_mid := (ax0 + ax1) * 0.5
+		var deck_mid := _bridge_deck_y(a_mid, half_len)
+		var arch_r := sp * 0.5
+		var arch_crown := clampf(deck_mid - 1.15, 1.85, deck_mid - 0.85)
+		var spring_y := maxf(arch_crown - arch_r * 0.96, 0.15)
+		var ellipse_ry := maxf(arch_crown - spring_y, 1.1)
+
+		_add_bridge_arch_bay(
+			st_stone, st_vault, st_deck, st_glow,
+			ax0, ax1, spring_y, ellipse_ry, half_len, half_w
+		)
+		x_cursor = ax1
+
+	# Final pier (index 17)
+	_add_bridge_pier(st_stone, st_deck, x_cursor, x_cursor + piers[17], half_len, half_w)
+
+	# Build twin arched marble parapet balustrades along both bridge edges
+	_add_bridge_balustrades(st_stone, half_len, half_w)
+
+	st_stone.generate_normals()
+	st_vault.generate_normals()
+	st_vault.generate_tangents()
+	st_deck.generate_normals()
+	st_glow.generate_normals()
+
+	var stone_mi := MeshInstance3D.new()
+	stone_mi.name = "BridgeMasonry"
+	stone_mi.mesh = st_stone.commit()
+	stone_mi.material_override = stone_mat
+	_bridge_root.add_child(stone_mi)
+
+	var vault_mi := MeshInstance3D.new()
+	vault_mi.name = "BridgeArchVaults"
+	vault_mi.mesh = st_vault.commit()
+	vault_mi.material_override = vault_mat
+	_bridge_root.add_child(vault_mi)
+
+	var deck_mi := MeshInstance3D.new()
+	deck_mi.name = "BridgeSnowDeck"
+	deck_mi.mesh = st_deck.commit()
+	deck_mi.material_override = deck_mat
+	_bridge_root.add_child(deck_mi)
+
+	var glow_mi := MeshInstance3D.new()
+	glow_mi.name = "BridgeArchNightGlow"
+	glow_mi.mesh = st_glow.commit()
+	glow_mi.material_override = _bridge_glow_mat
+	glow_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_bridge_root.add_child(glow_mi)
+
+	# Rhythmic row of snow-capped marble balustrade posts with lotus/lion finials (MultiMesh)
+	_build_bridge_post_multimesh(half_len, half_w, stone_mat)
+
+	# 3 subtle shadowless warm night lights beneath the central & flanking arches
+	var light_xs: Array[float] = [-28.0, 0.0, 28.0]
+	var light_energies: Array[float] = [2.4, 3.6, 2.4]
+	for li in range(light_xs.size()):
+		var lx := light_xs[li]
+		var l := OmniLight3D.new()
+		l.name = "BridgeArchLight_%d" % li
+		l.position = Vector3(lx, _bridge_deck_y(lx, half_len) - 2.6, 0.0)
+		l.light_color = Color(1.0, 0.78, 0.40)
+		l.light_energy = 0.0
+		l.omni_range = 38.0
+		l.omni_attenuation = 1.0
+		l.shadow_enabled = false
+		l.visible = false
+		_bridge_root.add_child(l)
+		_bridge_lights.append(l)
+		_bridge_light_base_energies.append(light_energies[li])
+
+	# Ground both ends of the 17-Arch Bridge with snow-capped rocky shore islets, pavilion, and pines
+	_build_bridge_end_islets(half_len, stone_mat)
+
+
+func _add_bridge_abutment(
+	st_stone: SurfaceTool,
+	st_deck: SurfaceTool,
+	x0: float,
+	x1: float,
+	half_len: float,
+	half_w: float
+) -> void:
+	var segs := 4
+	for s in range(segs):
+		var xa := lerpf(x0, x1, float(s) / float(segs))
+		var xb := lerpf(x0, x1, float(s + 1) / float(segs))
+		var ya := _bridge_deck_y(xa, half_len)
+		var yb := _bridge_deck_y(xb, half_len)
+		var y_bot := -1.8
+		# Front wall (+Z)
+		_add_quad(st_stone, Vector3(xa, y_bot, half_w), Vector3(xb, y_bot, half_w), Vector3(xb, yb, half_w), Vector3(xa, ya, half_w))
+		# Back wall (-Z)
+		_add_quad(st_stone, Vector3(xb, y_bot, -half_w), Vector3(xa, y_bot, -half_w), Vector3(xa, ya, -half_w), Vector3(xb, yb, -half_w))
+		# Top roadway deck
+		_add_quad(st_deck, Vector3(xa, ya, half_w), Vector3(xb, yb, half_w), Vector3(xb, yb, -half_w), Vector3(xa, ya, -half_w))
+
+
+func _add_bridge_pier(
+	st_stone: SurfaceTool,
+	st_deck: SurfaceTool,
+	x0: float,
+	x1: float,
+	half_len: float,
+	half_w: float
+) -> void:
+	var y0 := _bridge_deck_y(x0, half_len)
+	var y1 := _bridge_deck_y(x1, half_len)
+	var y_bot := -1.8
+	# Slight cutwater base flaring outward in Z by 0.35m near waterline
+	var fw := half_w + 0.25
+	var y_cut := 1.4
+	# Lower pier base
+	_add_quad(st_stone, Vector3(x0, y_bot, fw), Vector3(x1, y_bot, fw), Vector3(x1, y_cut, half_w), Vector3(x0, y_cut, half_w))
+	_add_quad(st_stone, Vector3(x1, y_bot, -fw), Vector3(x0, y_bot, -fw), Vector3(x0, y_cut, -half_w), Vector3(x1, y_cut, -half_w))
+	# Upper pier faces (+Z / -Z)
+	_add_quad(st_stone, Vector3(x0, y_cut, half_w), Vector3(x1, y_cut, half_w), Vector3(x1, y1, half_w), Vector3(x0, y0, half_w))
+	_add_quad(st_stone, Vector3(x1, y_cut, -half_w), Vector3(x0, y_cut, -half_w), Vector3(x0, y0, -half_w), Vector3(x1, y1, -half_w))
+	# Inner pier walls facing adjacent arches (-X and +X) up to springline
+	_add_quad(st_stone, Vector3(x0, y_bot, -half_w), Vector3(x0, y_bot, half_w), Vector3(x0, y0 - 1.2, half_w), Vector3(x0, y0 - 1.2, -half_w))
+	_add_quad(st_stone, Vector3(x1, y_bot, half_w), Vector3(x1, y_bot, -half_w), Vector3(x1, y1 - 1.2, -half_w), Vector3(x1, y1 - 1.2, half_w))
+	# Top roadway strip over pier
+	_add_quad(st_deck, Vector3(x0, y0, half_w), Vector3(x1, y1, half_w), Vector3(x1, y1, -half_w), Vector3(x0, y0, -half_w))
+
+
+func _add_bridge_arch_bay(
+	st_stone: SurfaceTool,
+	st_vault: SurfaceTool,
+	st_deck: SurfaceTool,
+	st_glow: SurfaceTool,
+	ax0: float,
+	ax1: float,
+	spring_y: float,
+	ellipse_ry: float,
+	half_len: float,
+	half_w: float
+) -> void:
+	var cx := (ax0 + ax1) * 0.5
+	var rx := (ax1 - ax0) * 0.5
+	var segs := 14
+
+	for s in range(segs):
+		var a0 := PI * (1.0 - float(s) / float(segs))
+		var a1 := PI * (1.0 - float(s + 1) / float(segs))
+
+		var x_a := cx + cos(a0) * rx
+		var x_b := cx + cos(a1) * rx
+		var ay_a := spring_y + sin(a0) * ellipse_ry
+		var ay_b := spring_y + sin(a1) * ellipse_ry
+		var dy_a := _bridge_deck_y(x_a, half_len)
+		var dy_b := _bridge_deck_y(x_b, half_len)
+
+		# Front spandrel masonry above arch (+Z)
+		_add_quad(st_stone, Vector3(x_a, ay_a, half_w), Vector3(x_b, ay_b, half_w), Vector3(x_b, dy_b, half_w), Vector3(x_a, dy_a, half_w))
+		# Back spandrel masonry above arch (-Z)
+		_add_quad(st_stone, Vector3(x_b, ay_b, -half_w), Vector3(x_a, ay_a, -half_w), Vector3(x_a, dy_a, -half_w), Vector3(x_b, dy_b, -half_w))
+
+		# Raised stone voussoir arch ring molding (+Z and -Z)
+		var trim_r_out := 0.28
+		var trim_z := half_w + 0.10
+		var vx_a := cx + cos(a0) * (rx + trim_r_out)
+		var vx_b := cx + cos(a1) * (rx + trim_r_out)
+		var vy_a := minf(spring_y + sin(a0) * (ellipse_ry + trim_r_out), dy_a - 0.15)
+		var vy_b := minf(spring_y + sin(a1) * (ellipse_ry + trim_r_out), dy_b - 0.15)
+		_add_quad(st_stone, Vector3(x_a, ay_a, trim_z), Vector3(x_b, ay_b, trim_z), Vector3(vx_b, vy_b, trim_z), Vector3(vx_a, vy_a, trim_z))
+		_add_quad(st_stone, Vector3(x_b, ay_b, -trim_z), Vector3(x_a, ay_a, -trim_z), Vector3(vx_a, vy_a, -trim_z), Vector3(vx_b, vy_b, -trim_z))
+
+		# Curved inner arch vault (faces downward into arch opening)
+		_add_quad(st_vault, Vector3(x_a, ay_a, -half_w), Vector3(x_b, ay_b, -half_w), Vector3(x_b, ay_b, half_w), Vector3(x_a, ay_a, half_w))
+
+		# Subtle warm night arch-crown liner along upper inner 60% of each vault
+		if s >= 3 and s <= segs - 4:
+			var gz := half_w - 0.45
+			var gy_a := ay_a - 0.06
+			var gy_b := ay_b - 0.06
+			_add_quad(st_glow, Vector3(x_a, gy_a, -gz), Vector3(x_b, gy_b, -gz), Vector3(x_b, gy_b, gz), Vector3(x_a, gy_a, gz))
+
+		# Roadway deck top
+		_add_quad(st_deck, Vector3(x_a, dy_a, half_w), Vector3(x_b, dy_b, half_w), Vector3(x_b, dy_b, -half_w), Vector3(x_a, dy_a, -half_w))
+
+
+func _add_bridge_balustrades(st_stone: SurfaceTool, half_len: float, half_w: float) -> void:
+	var segs := 48
+	var rail_h := 1.05
+	var rail_thick := 0.28
+	for side in [-1.0, 1.0]:
+		var z_c: float = side * (half_w - 0.22)
+		var z_in := z_c - rail_thick * 0.5
+		var z_out := z_c + rail_thick * 0.5
+		for s in range(segs):
+			var xa := lerpf(-half_len, half_len, float(s) / float(segs))
+			var xb := lerpf(-half_len, half_len, float(s + 1) / float(segs))
+			var ya := _bridge_deck_y(xa, half_len)
+			var yb := _bridge_deck_y(xb, half_len)
+			# Solid low curb + open-feel carved parapet slab (base + top rail)
+			_add_quad(st_stone, Vector3(xa, ya, z_out), Vector3(xb, yb, z_out), Vector3(xb, yb + rail_h, z_out), Vector3(xa, ya + rail_h, z_out))
+			_add_quad(st_stone, Vector3(xb, yb, z_in), Vector3(xa, ya, z_in), Vector3(xa, ya + rail_h, z_in), Vector3(xb, yb + rail_h, z_in))
+			_add_quad(st_stone, Vector3(xa, ya + rail_h, z_out), Vector3(xb, yb + rail_h, z_out), Vector3(xb, yb + rail_h, z_in), Vector3(xa, ya + rail_h, z_in))
+
+
+func _build_bridge_post_multimesh(half_len: float, half_w: float, mat: Material) -> void:
+	# Build one crisp carved marble post + lotus-lion finial compound mesh
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_box(st, Vector3(0.0, 0.72, 0.0), Vector3(0.32, 1.44, 0.32))
+	_append_box(st, Vector3(0.0, 1.50, 0.0), Vector3(0.40, 0.14, 0.40))
+	_append_oct_prism(st, Vector3(0.0, 1.72, 0.0), 0.18, 0.10, 0.36)
+	st.generate_normals()
+	var post_mesh := st.commit()
+
+	var count_per_side := 62
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = post_mesh
+	mm.instance_count = count_per_side * 2
+
+	var idx := 0
+	for side in [-1.0, 1.0]:
+		var z_c: float = side * (half_w - 0.22)
+		for i in range(count_per_side):
+			var t := float(i) / float(count_per_side - 1)
+			var px := lerpf(-half_len + 0.5, half_len - 0.5, t)
+			var py := _bridge_deck_y(px, half_len)
+			var xf := Transform3D(Basis.IDENTITY, Vector3(px, py, z_c))
+			mm.set_instance_transform(idx, xf)
+			idx += 1
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "BridgeBalustradePosts"
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	_bridge_root.add_child(mmi)
+
+
+func _build_bridge_end_islets(half_len: float, stone_mat: Material) -> void:
+	var mound_mat := _make_snow_material(Color(0.28, 0.30, 0.31), 0.86, 0.88, 0.34, 0.28, 0.22, 0.15)
+	var roof_mat := _make_snow_material(Color(0.24, 0.28, 0.32), 0.62, 0.82, 0.38, 0.24, 0.35, 0.18)
+	var pillar_mat := StandardMaterial3D.new()
+	pillar_mat.albedo_color = Color(0.46, 0.13, 0.11)
+	pillar_mat.roughness = 0.65
+	var pine_mat := _make_snow_material(Color(0.050, 0.098, 0.070), 0.88, 0.72, 0.80, 0.20, 0.55, 0.08)
+	if pine_mat is ShaderMaterial:
+		var ipm := pine_mat as ShaderMaterial
+		ipm.set_shader_parameter("noise_strength", 0.52)
+		ipm.set_shader_parameter("micro_bump_strength", 0.22)
+
+	# Left abutment islet (shore terrace + Kuoru-style octagonal lakeside pavilion)
+	var left_islet := Node3D.new()
+	left_islet.name = "WestAbutmentIslet"
+	left_islet.position = Vector3(-half_len - 10.0, 0.0, 0.0)
+	_bridge_root.add_child(left_islet)
+
+	var left_mound := MeshInstance3D.new()
+	left_mound.mesh = _make_islet_mound_mesh(16.0, 12.0, 2.55, 7)
+	left_mound.material_override = mound_mat
+	left_islet.add_child(left_mound)
+
+	_add_lakeside_pavilion(left_islet, Vector3(-4.5, 2.3, -4.2), 4.6, 5.2, pillar_mat, roof_mat, stone_mat)
+
+	# Right abutment islet (Nanhu Island rocky snowy mound + small pavilion + pines)
+	var right_islet := Node3D.new()
+	right_islet.name = "NanhuIslet"
+	right_islet.position = Vector3(half_len + 16.0, 0.0, -2.0)
+	_bridge_root.add_child(right_islet)
+
+	var right_mound := MeshInstance3D.new()
+	right_mound.mesh = _make_islet_mound_mesh(24.0, 18.0, 5.6, 13)
+	right_mound.material_override = mound_mat
+	right_islet.add_child(right_mound)
+
+	_add_lakeside_pavilion(right_islet, Vector3(3.0, 4.6, 1.5), 5.2, 6.0, pillar_mat, roof_mat, stone_mat)
+
+	# Snow-flocked pines on both islets (single MultiMesh)
+	var pine_mesh := _make_stylized_pine_mesh()
+	var pine_transforms: Array[Transform3D] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 171707
+
+	# Pines around left islet
+	for i in range(6):
+		var ang := deg_to_rad(110.0 + float(i) * 32.0)
+		var rad := rng.randf_range(7.0, 12.5)
+		var pos := Vector3(-half_len - 10.0 + cos(ang) * rad, 1.2, sin(ang) * rad * 0.78)
+		var sc := rng.randf_range(0.75, 1.15)
+		var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.9, 1.2), sc))
+		pine_transforms.append(Transform3D(b, pos))
+
+	# Pines around Nanhu islet
+	for i in range(13):
+		var ang := rng.randf_range(0.0, TAU)
+		var rad := rng.randf_range(6.5, 18.0)
+		var px := cos(ang) * rad
+		var pz := sin(ang) * rad * 0.78
+		if absf(px + 13.0) < 5.5 and absf(pz) < 5.0:
+			continue # Keep bridge ramp clear
+		var h_est := maxf(1.2, 4.8 * (1.0 - (rad / 22.0) * (rad / 22.0)))
+		var sc := rng.randf_range(0.85, 1.45)
+		var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.95, 1.25), sc))
+		pine_transforms.append(Transform3D(b, Vector3(half_len + 16.0 + px, h_est - 0.5, -2.0 + pz)))
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = pine_mesh
+	mm.instance_count = pine_transforms.size()
+	for i in range(pine_transforms.size()):
+		mm.set_instance_transform(i, pine_transforms[i])
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "BridgeIsletPines"
+	mmi.multimesh = mm
+	mmi.material_override = pine_mat
+	_bridge_root.add_child(mmi)
+
+
+func _make_islet_mound_mesh(rx: float, rz: float, peak_h: float, seed_val: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rings := 8
+	var segs := 20
+	for r in range(rings):
+		var f0 := float(r) / float(rings)
+		var f1 := float(r + 1) / float(rings)
+		for s in range(segs):
+			var a0 := float(s) / float(segs) * TAU
+			var a1 := float(s + 1) / float(segs) * TAU
+			var p00 := _sample_islet_pt(rx, rz, peak_h, f0, a0, seed_val)
+			var p10 := _sample_islet_pt(rx, rz, peak_h, f1, a0, seed_val)
+			var p11 := _sample_islet_pt(rx, rz, peak_h, f1, a1, seed_val)
+			var p01 := _sample_islet_pt(rx, rz, peak_h, f0, a1, seed_val)
+			_add_quad(st, p00, p01, p11, p10)
+	st.generate_normals()
+	return st.commit()
+
+
+func _sample_islet_pt(rx: float, rz: float, peak_h: float, f: float, ang: float, seed_val: int) -> Vector3:
+	var wobble := 1.0 + 0.14 * sin(ang * 3.0 + float(seed_val)) + 0.08 * cos(ang * 5.0 - float(seed_val) * 0.7)
+	var x := cos(ang) * rx * f * wobble
+	var z := sin(ang) * rz * f * wobble
+	var y: float
+	if f >= 0.99:
+		y = -1.6
+	else:
+		y = lerpf(peak_h, -0.4, pow(f, 1.55)) + 0.35 * sin(ang * 2.0 + f * 4.0) * (1.0 - f)
+	return Vector3(x, y, z)
+
+
+func _add_lakeside_pavilion(
+	parent: Node3D,
+	pos: Vector3,
+	radius: float,
+	height: float,
+	pillar_mat: Material,
+	roof_mat: Material,
+	stone_mat: Material
+) -> void:
+	var pav := Node3D.new()
+	pav.position = pos
+	parent.add_child(pav)
+
+	# Stone plinth
+	var st_plinth := SurfaceTool.new()
+	st_plinth.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_oct_prism(st_plinth, Vector3(0.0, 0.3, 0.0), radius * 0.92, radius * 0.88, 1.2)
+	st_plinth.generate_normals()
+	var plinth_mi := MeshInstance3D.new()
+	plinth_mi.mesh = st_plinth.commit()
+	plinth_mi.material_override = stone_mat
+	pav.add_child(plinth_mi)
+
+	# 8 vermilion columns
+	var st_col := SurfaceTool.new()
+	st_col.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var col_h := height * 0.56
+	for i in range(8):
+		var ang := float(i) / 8.0 * TAU + PI / 8.0
+		var cp := Vector3(cos(ang) * radius * 0.68, 0.9 + col_h * 0.5, sin(ang) * radius * 0.68)
+		_append_box(st_col, cp, Vector3(0.28, col_h, 0.28))
+	st_col.generate_normals()
+	var col_mi := MeshInstance3D.new()
+	col_mi.mesh = st_col.commit()
+	col_mi.material_override = pillar_mat
+	pav.add_child(col_mi)
+
+	# Swept upturned octagonal snow roof
+	var st_roof := SurfaceTool.new()
+	st_roof.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_curved_oct_roof(st_roof, 0.9 + col_h, radius * 1.18, 0.15, height * 0.58)
+	st_roof.generate_normals()
+	var roof_mi := MeshInstance3D.new()
+	roof_mi.mesh = st_roof.commit()
+	roof_mi.material_override = roof_mat
+	pav.add_child(roof_mi)
+
+	# Subtle warm night lantern glow band tucked under the eaves
+	var st_g := SurfaceTool.new()
+	st_g.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_oct_prism(st_g, Vector3(0.0, 0.9 + col_h - 0.25, 0.0), radius * 0.74, radius * 0.74, 0.42)
+	st_g.generate_normals()
+	var glow_mi := MeshInstance3D.new()
+	glow_mi.mesh = st_g.commit()
+	glow_mi.material_override = _pavilion_glow_mat
+	glow_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pav.add_child(glow_mi)
+
+
+# ------------------------------------------------------------------------------
+# Western Hills (西山) Encircling Distant Mountain Ridges & Far Lake Shoreline
+# ------------------------------------------------------------------------------
+
+func _build_western_hills() -> void:
+	if _hills_root == null:
+		return
+	for c in _hills_root.get_children():
+		c.queue_free()
+	_hill_materials.clear()
+
+	# Center ridges around mid-lake so the whole 360-degree horizon is gracefully framed
+	var center := Vector2(110.0, -140.0)
+
+	# Layer 1: Mid-far snow-covered foothills & far lake shoreline (winter-forest PBR + cliff rock on steep slopes)
+	var mat_near := _make_snow_material(
+		Color(0.78, 0.78, 0.78), 0.94, 0.52, 0.78, 0.26, 0.09, 0.0,
+		_tex_forest_diff, _tex_forest_nor, _tex_forest_rgh, Vector2(1.0, 1.0), 1.0, 0.06, 0.75
+	)
+	if mat_near is ShaderMaterial:
+		var mn := mat_near as ShaderMaterial
+		if _tex_rock_diff != null:
+			mn.set_shader_parameter("cliff_texture", _tex_rock_diff)
+		mn.set_shader_parameter("cliff_blend_strength", 0.90)
+		mn.set_shader_parameter("cliff_slope_start", 0.68)
+		mn.set_shader_parameter("cliff_slope_end", 0.94)
+		mn.set_shader_parameter("cliff_world_scale", 0.022)
+		mn.set_shader_parameter("noise_strength", 0.44)
+		_hill_materials.append(mn)
+	var mesh_near := _build_horizon_ridge_ring(center, 455.0, 565.0, 18.0, 48.0, 128, 1.0)
+	var mi_near := MeshInstance3D.new()
+	mi_near.name = "WesternFoothillsRing"
+	mi_near.mesh = mesh_near
+	mi_near.material_override = mat_near
+	mi_near.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hills_root.add_child(mi_near)
+
+	# Layer 2: Majestic far Western Hills misty mountain ridge silhouette
+	var mat_far := _make_snow_material(
+		Color(0.80, 0.80, 0.80), 0.95, 0.60, 0.80, 0.28, 0.055, 0.0,
+		_tex_forest_diff, _tex_forest_nor, _tex_forest_rgh, Vector2(1.0, 1.0), 0.8, 0.035, 0.55
+	)
+	if mat_far is ShaderMaterial:
+		var mf := mat_far as ShaderMaterial
+		if _tex_rock_diff != null:
+			mf.set_shader_parameter("cliff_texture", _tex_rock_diff)
+		mf.set_shader_parameter("cliff_blend_strength", 0.86)
+		mf.set_shader_parameter("cliff_slope_start", 0.70)
+		mf.set_shader_parameter("cliff_slope_end", 0.96)
+		mf.set_shader_parameter("cliff_world_scale", 0.014)
+		mf.set_shader_parameter("noise_strength", 0.38)
+		_hill_materials.append(mf)
+	var mesh_far := _build_horizon_ridge_ring(center, 585.0, 810.0, 46.0, 152.0, 144, 2.3)
+	var mi_far := MeshInstance3D.new()
+	mi_far.name = "WesternHillsFarRange"
+	mi_far.mesh = mesh_far
+	mi_far.material_override = mat_far
+	mi_far.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hills_root.add_child(mi_far)
+
+
+func _build_horizon_ridge_ring(
+	center: Vector2,
+	r_inner: float,
+	r_outer: float,
+	h_min: float,
+	h_max: float,
+	ang_segs: int,
+	phase_seed: float
+) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# Radial cross-section: inner base below ice -> rising slope -> ridge crest -> back slope below ice
+	var rad_steps := 5
+	var rad_fracs: Array[float] = [0.0, 0.24, 0.52, 0.78, 1.0]
+	var height_prof: Array[float] = [-4.0, 0.38, 1.0, 0.52, -6.0]
+
+	var grid: Array = []
+	for a_i in range(ang_segs + 1):
+		var u := float(a_i) / float(ang_segs)
+		var ang := u * TAU
+		var dir_x := sin(ang)
+		var dir_z := -cos(ang)
+
+		# Azimuthal artistic envelope:
+		# - Keep a graceful lower saddle directly behind Longevity Hill (~24..46 deg)
+		#   so Foxiangge's spire cuts cleanly into the sky (matching 05/06/07 refs).
+		# - Build picturesque multi-peak Western Hills along the West/NW (-110..+12 deg)
+		#   and East (+55..+145 deg) horizons.
+		var deg := rad_to_deg(ang)
+		if deg > 180.0:
+			deg -= 360.0
+
+		var saddle_dist := absf(deg - 33.0)
+		var foxiangge_saddle := _smoothstep(8.0, 28.0, saddle_dist)
+		var west_boost := 0.55 + 0.45 * exp(-pow((deg + 35.0) / 52.0, 2.0))
+		var east_boost := 0.35 * exp(-pow((deg - 78.0) / 42.0, 2.0))
+		var back_damp := 0.48 + 0.52 * _smoothstep(105.0, 65.0, absf(deg))
+
+		# Layered deterministic harmonic mountain silhouette
+		var n := (
+			0.44 * sin(ang * 5.0 + phase_seed * 1.7)
+			+ 0.26 * sin(ang * 11.0 - phase_seed * 2.3)
+			+ 0.18 * cos(ang * 19.0 + phase_seed * 0.9)
+			+ 0.12 * sin(ang * 31.0 + phase_seed * 3.1)
+		)
+		var ridge_t := clampf(0.5 + 0.5 * n, 0.0, 1.0)
+		var env := (0.28 + 0.72 * foxiangge_saddle) * clampf(west_boost + east_boost, 0.45, 1.15) * back_damp
+		var peak_h := lerpf(h_min, h_max, ridge_t) * env
+
+		var r_wobble := 1.0 + 0.06 * sin(ang * 7.0 + phase_seed) + 0.03 * cos(ang * 13.0)
+		var row: Array[Vector3] = []
+		for r_i in range(rad_steps):
+			var rr := lerpf(r_inner, r_outer, rad_fracs[r_i]) * r_wobble
+			var py: float
+			if r_i == 0 or r_i == rad_steps - 1:
+				py = height_prof[r_i]
+			else:
+				var slope_var := 1.0 + 0.12 * sin(ang * 17.0 + float(r_i) * 1.9 + phase_seed)
+				py = maxf(2.0, peak_h * height_prof[r_i] * slope_var)
+			row.append(Vector3(center.x + dir_x * rr, py, center.y + dir_z * rr))
+		grid.append(row)
+
+	for a_i in range(ang_segs):
+		var row0: Array = grid[a_i]
+		var row1: Array = grid[a_i + 1]
+		for r_i in range(rad_steps - 1):
+			# Winding so normals point inward/upward toward the lake & viewer
+			_add_quad_world_uv(st, row0[r_i], row1[r_i], row1[r_i + 1], row0[r_i + 1], 0.03)
+
+	st.generate_normals()
+	return st.commit()
+
+
+# ------------------------------------------------------------------------------
+# Geometry Helpers
+# ------------------------------------------------------------------------------
+
+func _add_quad(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3) -> void:
+	# Godot 4 front faces use clockwise (CW) winding when viewed from outside:
+	# caller supplies (bottom-left, bottom-right, top-right, top-left) -> normal = (p1 - p0) x (p3 - p0)
+	st.set_uv(Vector2(0.0, 0.0))
+	st.add_vertex(p0)
+	st.set_uv(Vector2(0.0, 1.0))
+	st.add_vertex(p3)
+	st.set_uv(Vector2(1.0, 1.0))
+	st.add_vertex(p2)
+
+	st.set_uv(Vector2(0.0, 0.0))
+	st.add_vertex(p0)
+	st.set_uv(Vector2(1.0, 1.0))
+	st.add_vertex(p2)
+	st.set_uv(Vector2(1.0, 0.0))
+	st.add_vertex(p1)
+
+
+func _add_quad_world_uv(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, uv_scale: float) -> void:
+	var u0 := Vector2(p0.x * uv_scale, p0.z * uv_scale)
+	var u1 := Vector2(p1.x * uv_scale, p1.z * uv_scale)
+	var u2 := Vector2(p2.x * uv_scale, p2.z * uv_scale)
+	var u3 := Vector2(p3.x * uv_scale, p3.z * uv_scale)
+	st.set_uv(u0)
+	st.add_vertex(p0)
+	st.set_uv(u3)
+	st.add_vertex(p3)
+	st.set_uv(u2)
+	st.add_vertex(p2)
+
+	st.set_uv(u0)
+	st.add_vertex(p0)
+	st.set_uv(u2)
+	st.add_vertex(p2)
+	st.set_uv(u1)
+	st.add_vertex(p1)
+
+
+func _append_box(st: SurfaceTool, center: Vector3, size: Vector3) -> void:
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	var hz := size.z * 0.5
+	var c := center
+	# +Z
+	_add_quad(st, c + Vector3(-hx, -hy, hz), c + Vector3(hx, -hy, hz), c + Vector3(hx, hy, hz), c + Vector3(-hx, hy, hz))
+	# -Z
+	_add_quad(st, c + Vector3(hx, -hy, -hz), c + Vector3(-hx, -hy, -hz), c + Vector3(-hx, hy, -hz), c + Vector3(hx, hy, -hz))
+	# +X
+	_add_quad(st, c + Vector3(hx, -hy, hz), c + Vector3(hx, -hy, -hz), c + Vector3(hx, hy, -hz), c + Vector3(hx, hy, hz))
+	# -X
+	_add_quad(st, c + Vector3(-hx, -hy, -hz), c + Vector3(-hx, -hy, hz), c + Vector3(-hx, hy, hz), c + Vector3(-hx, hy, -hz))
+	# +Y
+	_add_quad(st, c + Vector3(-hx, hy, hz), c + Vector3(hx, hy, hz), c + Vector3(hx, hy, -hz), c + Vector3(-hx, hy, -hz))
+	# -Y
+	_add_quad(st, c + Vector3(-hx, -hy, -hz), c + Vector3(hx, -hy, -hz), c + Vector3(hx, -hy, hz), c + Vector3(-hx, -hy, hz))
+
+
+func _append_oct_prism(st: SurfaceTool, center: Vector3, r_bot: float, r_top: float, h: float) -> void:
+	var hy := h * 0.5
+	for i in range(8):
+		var a0 := float(i) / 8.0 * TAU + PI / 8.0
+		var a1 := float(i + 1) / 8.0 * TAU + PI / 8.0
+		var b0 := center + Vector3(cos(a0) * r_bot, -hy, sin(a0) * r_bot)
+		var b1 := center + Vector3(cos(a1) * r_bot, -hy, sin(a1) * r_bot)
+		var t1 := center + Vector3(cos(a1) * r_top, hy, sin(a1) * r_top)
+		var t0 := center + Vector3(cos(a0) * r_top, hy, sin(a0) * r_top)
+		_add_quad(st, b1, b0, t0, t1)
+		# Top cap fan (CW when viewed from +Y -> upward normal)
+		st.set_uv(Vector2(0.5, 0.5))
+		st.add_vertex(center + Vector3(0.0, hy, 0.0))
+		st.set_uv(Vector2(0.0, 0.0))
+		st.add_vertex(t0)
+		st.set_uv(Vector2(1.0, 0.0))
+		st.add_vertex(t1)
+
+
+func _append_curved_oct_roof(
+	st: SurfaceTool,
+	base_y: float,
+	r_outer: float,
+	r_inner: float,
+	height: float
+) -> void:
+	var rings := 5
+	for r in range(rings):
+		var t0 := float(r) / float(rings)
+		var t1 := float(r + 1) / float(rings)
+		# Concave swept imperial curve with slight upturned eave tip
+		var rad0 := lerpf(r_outer, r_inner, t0)
+		var rad1 := lerpf(r_outer, r_inner, t1)
+		var y0 := base_y + height * pow(t0, 1.55) + (0.28 * pow(1.0 - t0, 3.0))
+		var y1 := base_y + height * pow(t1, 1.55) + (0.28 * pow(1.0 - t1, 3.0))
+		for i in range(8):
+			var a0 := float(i) / 8.0 * TAU + PI / 8.0
+			var a1 := float(i + 1) / 8.0 * TAU + PI / 8.0
+			var p00 := Vector3(cos(a0) * rad0, y0, sin(a0) * rad0)
+			var p10 := Vector3(cos(a1) * rad0, y0, sin(a1) * rad0)
+			var p11 := Vector3(cos(a1) * rad1, y1, sin(a1) * rad1)
+			var p01 := Vector3(cos(a0) * rad1, y1, sin(a0) * rad1)
+			_add_quad(st, p10, p00, p01, p11)
+
+
+func _make_stylized_pine_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 171707
+	# Flared, ragged Chinese winter pine canopy tiers (matching the hillside pine silhouette)
+	var tiers: Array = [
+		[1.10, 2.55, 0.85, 1.60],
+		[2.10, 2.25, 0.70, 1.55],
+		[3.05, 1.85, 0.52, 1.48],
+		[3.95, 1.35, 0.34, 1.40],
+		[4.80, 0.85, 0.18, 1.25],
+	]
+	for t_info in tiers:
+		var y_base: float = t_info[0]
+		var r_bot: float = t_info[1]
+		var r_top: float = t_info[2]
+		var h: float = t_info[3]
+		var segs := 9
+		var rot_off := rng.randf_range(0.0, TAU)
+		for s in range(segs):
+			var a0 := float(s) / float(segs) * TAU + rot_off
+			var a1 := float(s + 1) / float(segs) * TAU + rot_off
+			var jag0 := 0.80 + 0.32 * absf(sin(a0 * 2.5 + y_base * 1.7))
+			var jag1 := 0.80 + 0.32 * absf(sin(a1 * 2.5 + y_base * 1.7))
+			var droop0 := -0.18 + 0.34 * rng.randf()
+			var droop1 := -0.18 + 0.34 * rng.randf()
+			var b0 := Vector3(cos(a0) * r_bot * jag0, y_base + droop0, sin(a0) * r_bot * jag0)
+			var b1 := Vector3(cos(a1) * r_bot * jag1, y_base + droop1, sin(a1) * r_bot * jag1)
+			var t0 := Vector3(cos(a0) * r_top, y_base + h, sin(a0) * r_top)
+			var t1 := Vector3(cos(a1) * r_top, y_base + h, sin(a1) * r_top)
+			_add_quad(st, b1, b0, t0, t1)
+	# Trunk
+	_append_oct_prism(st, Vector3(0.0, 1.2, 0.0), 0.34, 0.18, 2.8)
+	st.generate_normals()
+	return st.commit()
+
+
+func _smoothstep(edge0: float, edge1: float, x: float) -> float:
+	if is_equal_approx(edge0, edge1):
+		return 0.0 if x < edge0 else 1.0
+	var t := clampf((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+	return t * t * (3.0 - 2.0 * t)

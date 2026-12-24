@@ -1,0 +1,14 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/corridor_builder.gd" id="1_builder"]
+
+[node name="CorridorBayLantern" type="Node3D"]
+script = ExtResource("1_builder")
+module_type = "bay_lantern"
+include_front_columns = true
+include_back_columns = true
+open_right_side = false
+open_left_side = false
+use_alt_beam_texture = true
+include_front_gable = false
+bay_seed = 1

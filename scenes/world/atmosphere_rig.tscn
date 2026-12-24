@@ -1,0 +1,107 @@
+﻿[gd_scene load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://scripts/atmosphere/atmosphere_controller.gd" id="1_atmo"]
+[ext_resource type="Script" path="res://scripts/atmosphere/snow_weather.gd" id="2_snow"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_winter"]
+sky_top_color = Color(0.43, 0.49, 0.57, 1)
+sky_horizon_color = Color(0.73, 0.78, 0.84, 1)
+sky_curve = 0.22
+sky_energy_multiplier = 0.95
+ground_bottom_color = Color(0.31, 0.35, 0.41, 1)
+ground_horizon_color = Color(0.6, 0.65, 0.71, 1)
+sun_angle_max = 44.0
+sun_curve = 0.18
+
+[sub_resource type="Sky" id="Sky_winter"]
+sky_material = SubResource("ProceduralSkyMaterial_winter")
+
+[sub_resource type="Environment" id="Environment_yiheyuan"]
+background_mode = 2
+sky = SubResource("Sky_winter")
+ambient_light_source = 3
+ambient_light_color = Color(0.46, 0.54, 0.66, 1)
+ambient_light_sky_contribution = 0.72
+ambient_light_energy = 0.42
+tonemap_mode = 4
+tonemap_exposure = 0.9
+tonemap_white = 6.0
+ssao_enabled = true
+ssao_radius = 1.35
+ssao_intensity = 3.1
+ssao_power = 2.0
+ssao_detail = 0.65
+ssao_horizon = 0.06
+ssao_sharpness = 0.98
+ssao_light_affect = 0.38
+ssil_enabled = true
+ssil_radius = 5.0
+ssil_intensity = 1.6
+ssil_sharpness = 0.98
+ssil_normal_rejection = 0.96
+ssr_enabled = true
+ssr_max_steps = 64
+ssr_fade_in = 0.15
+ssr_fade_out = 2.0
+ssr_depth_tolerance = 0.2
+sdfgi_enabled = true
+sdfgi_cascades = 3
+sdfgi_min_cell_size = 0.25
+sdfgi_use_occlusion = true
+sdfgi_read_sky_light = true
+sdfgi_energy = 1.0
+glow_enabled = true
+glow_levels/1 = 0.0
+glow_levels/2 = 0.35
+glow_levels/3 = 0.75
+glow_levels/4 = 0.45
+glow_levels/5 = 0.0
+glow_levels/6 = 0.0
+glow_levels/7 = 0.0
+glow_intensity = 0.16
+glow_strength = 0.5
+glow_bloom = 0.02
+glow_blend_mode = 1
+glow_hdr_threshold = 1.36
+fog_enabled = true
+fog_mode = 0
+fog_light_color = Color(0.68, 0.73, 0.8, 1)
+fog_sun_scatter = 0.06
+fog_density = 0.00038
+fog_aerial_perspective = 0.28
+fog_sky_affect = 0.14
+volumetric_fog_enabled = true
+volumetric_fog_density = 0.00085
+volumetric_fog_albedo = Color(0.72, 0.77, 0.85, 1)
+volumetric_fog_anisotropy = 0.22
+volumetric_fog_length = 70.0
+volumetric_fog_sky_affect = 0.14
+volumetric_fog_temporal_reprojection_enabled = true
+volumetric_fog_temporal_reprojection_amount = 0.9
+adjustment_enabled = true
+adjustment_brightness = 1.0
+adjustment_contrast = 1.1
+adjustment_saturation = 0.94
+
+[node name="AtmosphereRig" type="Node3D"]
+script = ExtResource("1_atmo")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_yiheyuan")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.396499, 0.238922, -0.886454, 0, 0.965564, 0.260166, 0.918035, -0.103156, 0.382845, 0, 20, 0)
+light_color = Color(0.88, 0.92, 0.98, 1)
+light_energy = 0.62
+shadow_enabled = true
+shadow_bias = 0.04
+shadow_normal_bias = 1.4
+shadow_opacity = 0.62
+shadow_blur = 1.6
+directional_shadow_mode = 1
+directional_shadow_split_1 = 0.22
+directional_shadow_blend_splits = true
+directional_shadow_max_distance = 135.0
+
+[node name="SnowWeather" type="Node3D" parent="."]
+script = ExtResource("2_snow")

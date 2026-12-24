@@ -1,0 +1,23 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/longevity_hill.gd" id="1_hill_script"]
+
+[node name="LongevityHill" type="Node3D"]
+transform = Transform3D(0.847186, 0, -0.531297, 0, 1, 0, 0.531297, 0, 0.847186, 185, -1.2, -320)
+script = ExtResource("1_hill_script")
+
+[node name="TerrainRoot" type="Node3D" parent="."]
+
+[node name="PineForestRoot" type="Node3D" parent="."]
+
+[node name="WaterfrontRoot" type="Node3D" parent="."]
+
+[node name="PaiyunRoot" type="Node3D" parent="."]
+
+[node name="PedestalRoot" type="Node3D" parent="."]
+
+[node name="FoxianggeRoot" type="Node3D" parent="."]
+
+[node name="WisdomSeaRoot" type="Node3D" parent="."]
+
+[node name="NightLightsRoot" type="Node3D" parent="."]

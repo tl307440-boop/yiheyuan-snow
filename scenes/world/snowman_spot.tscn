@@ -1,0 +1,7 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/gameplay/snowman_builder.gd" id="1_snowman"]
+
+[node name="SnowmanSpot" type="Node3D"]
+transform = Transform3D(0.469472, 0, -0.882948, 0, 1, 0, 0.882948, 0, 0.469472, 7.2, 0, -44)
+script = ExtResource("1_snowman")

@@ -1,0 +1,200 @@
+class_name YiheyuanMain
+extends Node3D
+## Integrated V2.4 coordinator for Summer Palace Snow (颐和园 · 雪).
+## Connects AtmosphereRig, LongCorridor, LakesidePromenade, KunmingLake, LongevityHill,
+## optional MarbleBoatPier & BridgeApproach, SnowmanSpot, PlayerWalker (1P/3P + PhotoMode),
+## BenchSitController, SoundscapeManager, MinimalHUD (+ MusicPlayer), and PhotoJournal.
+## Supports optional CLI hook `-- --verify-v1 <out_dir>` without affecting normal play.
+
+const PIER_SCENE_PATH := "res://scenes/world/marble_boat_pier.tscn"
+const BRIDGE_SCENE_PATH := "res://scenes/world/bridge_approach.tscn"
+
+@onready var atmosphere: AtmosphereController = $AtmosphereRig
+@onready var kunming_lake: Node3D = $KunmingLake
+@onready var longevity_hill: Node3D = $LongevityHill
+@onready var long_corridor: Node3D = $LongCorridor
+@onready var lakeside_promenade: Node3D = $LakesidePromenade
+@onready var snowman_spot: SnowmanBuilder = get_node_or_null("SnowmanSpot") as SnowmanBuilder
+@onready var player_walker: WalkerController = $PlayerWalker
+@onready var photo_mode: PhotoModeController = $PlayerWalker/PhotoModeController
+@onready var bench_sit: BenchSitController = $BenchSitController
+@onready var soundscape: SoundscapeManager = $SoundscapeManager
+@onready var minimal_hud: MinimalHUD = $MinimalHUD
+@onready var photo_journal: PhotoJournal = get_node_or_null("PhotoJournal") as PhotoJournal
+
+var marble_boat_pier: Node3D
+var bridge_approach: Node3D
+
+
+func _ready() -> void:
+	_mount_optional_world_expansions()
+	_mount_ice_playground()
+	_wire_subsystems()
+	_check_cli_verify_hook()
+
+
+func _exit_tree() -> void:
+	# Stop active AudioStreamPlayers cleanly before headless/abrupt exit to prevent dummy-driver leaks
+	_stop_all_audio_players(self)
+
+
+func _stop_all_audio_players(node: Node) -> void:
+	if node is AudioStreamPlayer:
+		var asp := node as AudioStreamPlayer
+		asp.stop()
+		asp.stream = null
+	for child in node.get_children():
+		_stop_all_audio_players(child)
+
+
+func _mount_optional_world_expansions() -> void:
+	marble_boat_pier = get_node_or_null("MarbleBoatPier") as Node3D
+	if marble_boat_pier == null and _scene_exists(PIER_SCENE_PATH):
+		var pier_scene := ResourceLoader.load(PIER_SCENE_PATH) as PackedScene
+		if pier_scene != null:
+			marble_boat_pier = pier_scene.instantiate() as Node3D
+			if marble_boat_pier != null:
+				marble_boat_pier.name = "MarbleBoatPier"
+				add_child(marble_boat_pier)
+
+	bridge_approach = get_node_or_null("BridgeApproach") as Node3D
+	if bridge_approach == null and _scene_exists(BRIDGE_SCENE_PATH):
+		var bridge_scene := ResourceLoader.load(BRIDGE_SCENE_PATH) as PackedScene
+		if bridge_scene != null:
+			bridge_approach = bridge_scene.instantiate() as Node3D
+			if bridge_approach != null:
+				bridge_approach.name = "BridgeApproach"
+				add_child(bridge_approach)
+
+
+func _scene_exists(res_path: String) -> bool:
+	if ResourceLoader.exists(res_path):
+		return true
+	return FileAccess.file_exists(ProjectSettings.globalize_path(res_path))
+
+
+func _mount_ice_playground() -> void:
+	if get_node_or_null("IcePlayground") != null:
+		return
+	var playground_script := load("res://scripts/world/ice_playground.gd") as Script
+	if playground_script == null:
+		return
+	var playground := Node3D.new()
+	playground.name = "IcePlayground"
+	playground.set_script(playground_script)
+	add_child(playground)
+
+
+func _wire_subsystems() -> void:
+	# 1. AtmosphereController -> World scenes (lanterns, Longevity Hill, lake tint, Marble Boat Pier)
+	if atmosphere != null:
+		atmosphere.register_world_targets(long_corridor, longevity_hill, kunming_lake, marble_boat_pier)
+
+	# 2. WalkerController + AtmosphereController -> SoundscapeManager
+	if soundscape != null:
+		if player_walker != null:
+			soundscape.bind_walker(player_walker)
+		if atmosphere != null:
+			soundscape.bind_atmosphere(atmosphere)
+
+	# 3. BenchSitController (长廊美人靠「静坐观雪」模式)
+	var music_player := minimal_hud.get_music_player() if minimal_hud != null else null
+	if bench_sit != null:
+		bench_sit.bind_systems(player_walker, long_corridor, atmosphere, music_player, photo_mode)
+
+	# 4. SnowmanSpot + PhotoJournal
+	if snowman_spot != null and player_walker != null:
+		snowman_spot.bind_walker(player_walker)
+	if photo_journal != null:
+		photo_journal.bind_systems(photo_mode, player_walker)
+
+	# 5. AtmosphereController + WalkerController + PhotoModeController + BenchSit + Snowman -> MinimalHUD
+	if minimal_hud != null:
+		minimal_hud.bind_systems(atmosphere, player_walker, photo_mode, bench_sit, snowman_spot)
+
+	# 6. Refresh initial player surface ("stone" inside Long Corridor at spawn (0, 0, 0))
+	if player_walker != null:
+		player_walker.call_deferred("force_refresh_surface", true)
+
+
+func _check_cli_verify_hook() -> void:
+	var user_args := OS.get_cmdline_user_args()
+	var verify_out_dir := ""
+	var trigger_verify := false
+	for i in range(user_args.size()):
+		var arg := user_args[i]
+		if arg == "--verify-v1":
+			trigger_verify = true
+			if i + 1 < user_args.size() and not user_args[i + 1].begins_with("--"):
+				verify_out_dir = user_args[i + 1]
+		elif arg.begins_with("--verify-v1="):
+			trigger_verify = true
+			verify_out_dir = arg.substr("--verify-v1=".length())
+
+	if trigger_verify:
+		call_deferred("_run_inline_verify_v1", verify_out_dir.strip_edges().trim_prefix("\"").trim_suffix("\""))
+
+
+func _run_inline_verify_v1(out_dir_raw: String) -> void:
+	var out_dir := out_dir_raw
+	if out_dir.is_empty():
+		out_dir = ProjectSettings.globalize_path("res://screenshots")
+	DirAccess.make_dir_recursive_absolute(out_dir)
+
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	await get_tree().process_frame
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+
+	var surf_corridor := player_walker.force_refresh_surface(true)
+	print("MAIN_VERIFY_CORRIDOR_SURFACE=", surf_corridor, " sheltered=", player_walker.is_sheltered)
+
+	# Shot 1: Inside Long Corridor facing -Z at 16:25 暮雪 (HUD visible)
+	atmosphere.set_preset(0, true)
+	player_walker.global_position = Vector3(0.0, 0.0, -3.5)
+	player_walker.set_look_angles(0.0, deg_to_rad(-2.0))
+	await _wait_and_save(out_dir.path_join("shot1_corridor_dusk.png"), 10)
+
+	# Shot 2: Lakeside snowy promenade looking past weeping willow at 17:45 蓝调飘雪
+	atmosphere.set_preset(1, true)
+	player_walker.global_position = Vector3(6.0, 0.05, -22.0)
+	await get_tree().physics_frame
+	var surf_snow := player_walker.force_refresh_surface(true)
+	print("MAIN_VERIFY_PROMENADE_SURFACE=", surf_snow, " sheltered=", player_walker.is_sheltered)
+	for step_i in range(4):
+		player_walker.global_position = Vector3(6.0, 0.05, -22.0 - float(step_i) * 0.72)
+		player_walker.trigger_step_at_current_position()
+	print("MAIN_VERIFY_FOOTPRINTS=", player_walker.get_footprint_count())
+	player_walker.global_position = Vector3(5.8, 0.0, -24.5)
+	player_walker.set_look_angles(deg_to_rad(-36.0), deg_to_rad(2.0))
+	await _wait_and_save(out_dir.path_join("shot2_lakeside_bluehour.png"), 10)
+
+	# Shot 3: Viewing deck at 19:41 雪夜亮灯 facing Foxiangge
+	atmosphere.set_preset(2, true)
+	player_walker.global_position = Vector3(10.2, 0.0, -56.0)
+	var look_delta := Vector3(175.0, 18.0, -320.0) - (player_walker.global_position + Vector3(0.0, 1.65, 0.0))
+	var yaw3 := atan2(-look_delta.x, -look_delta.z)
+	var pitch3 := atan2(look_delta.y, Vector2(look_delta.x, look_delta.z).length())
+	player_walker.set_look_angles(yaw3, pitch3)
+	await _wait_and_save(out_dir.path_join("shot3_night_foxiangge.png"), 12)
+
+	# Shot 4: Photo Mode clean with HUD 100% hidden
+	photo_mode.set_photo_mode(true, true)
+	photo_mode.set_camera_pose(Vector3(17.5, 4.6, -6.0), Vector3(45.0, 7.5, -135.0), 52.0)
+	print("MAIN_VERIFY_PHOTO_HUD_VISIBLE=", minimal_hud.is_hud_visible())
+	await _wait_and_save(out_dir.path_join("shot4_photo_mode_clean.png"), 12)
+
+	print("MAIN_VERIFY_V1_DONE")
+	get_tree().quit(0)
+
+
+func _wait_and_save(abs_path: String, frames: int) -> void:
+	for _i in range(frames):
+		await get_tree().process_frame
+	await RenderingServer.frame_post_draw
+	var tex := get_viewport().get_texture()
+	if tex != null:
+		var img := tex.get_image()
+		if img != null and not img.is_empty():
+			img.save_png(abs_path)
+			print("MAIN_VERIFY_SAVED=", abs_path)

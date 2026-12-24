@@ -1,0 +1,14 @@
+[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/world/lakeside_builder.gd" id="1_builder"]
+
+[node name="BalustradeSegment" type="Node3D"]
+script = ExtResource("1_builder")
+segment_length = 2.4
+include_start_post = true
+include_end_post = false
+start_post_lion = false
+end_post_lion = false
+lion_facing_yaw = 0.0
+build_collider = true
+segment_seed = 0

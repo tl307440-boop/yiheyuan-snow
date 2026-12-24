@@ -1,0 +1,29 @@
+# Godot 4 cache and import artifacts
+.godot/
+*.translation
+
+# Test captures
+screenshots/**
+!screenshots/.gdignore
+
+# Local installers that are not part of the game
+*.exe
+*.msi
+
+# Raw sculpt exceeds GitHub's 100 MB file limit; runtime uses the GLB
+assets/models/characters/raw_user_model/*.obj
+
+# Secrets and local credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+credentials.json
+secrets.json
+
+# Commercial copyrighted track and lyrics stay local
+assets/audio/music/*.mp3
+assets/audio/music/*.mp3.import
+assets/audio/music/*.lrc

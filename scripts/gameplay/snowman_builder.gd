@@ -415,10 +415,10 @@ func _setup_collider() -> void:
 		_collider_shape = CollisionShape3D.new()
 		_collider_shape.name = "CollisionShape3D"
 		var cyl := CylinderShape3D.new()
-		cyl.radius = 0.42
-		cyl.height = 1.45
+		cyl.radius = 0.52
+		cyl.height = 1.55
 		_collider_shape.shape = cyl
-		_collider_shape.position = Vector3(0.0, 0.72, 0.0)
+		_collider_shape.position = Vector3(0.0, 0.775, 0.0)
 		body.add_child(_collider_shape)
 	_collider_shape.disabled = (current_stage == 0)
 

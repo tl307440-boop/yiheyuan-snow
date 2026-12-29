@@ -13,6 +13,7 @@ class_name LakesidePromenade
 ## - All walkable snow ground colliders set metadata surface_type = "snow".
 
 const SCENE_BALUSTRADE := "res://scenes/modular/balustrade_segment.tscn"
+const GrindRailScript := preload("res://scripts/world/grind_rail.gd")
 const TRIPO_LION_HEIGHT := 1.78
 const TRIPO_LION_YAW_FIX := -PI * 0.5 # stone_lion.glb faces +X natively -> -PI/2 aligns front to +Z
 
@@ -77,6 +78,29 @@ func rebuild() -> void:
 	# Mount GPU-instanced Tripo Hero Stone Lions (1 draw call!) & CC0 Poly Haven scanned rocks (<= 3 draw calls!)
 	_mount_instanced_hero_stone_lions()
 	_build_scanned_rocks_and_boulders()
+	_build_balustrade_grind_rails()
+
+
+func _build_balustrade_grind_rails() -> void:
+	var rail_holder := Node3D.new()
+	rail_holder.name = "BalustradeGrindRails"
+	_gen_root.add_child(rail_holder)
+
+	var specs := [
+		["PromenadeEastSouthRail", Vector3(10.22, 0.975, 3.1), Vector3(10.22, 0.975, -28.6), Vector3(1.0, 0.0, 0.0)],
+		["PromenadeEastNorthRail", Vector3(10.22, 0.975, -31.8), Vector3(10.22, 0.975, -51.4), Vector3(1.0, 0.0, 0.0)],
+		["TerraceEastBalustradeRail", Vector3(13.72, 0.975, -53.1), Vector3(13.72, 0.975, -66.8), Vector3(1.0, 0.0, 0.0)],
+		["TerraceFrontEastBalustradeRail", Vector3(13.0, 0.975, -67.72), Vector3(7.2, 0.975, -67.72), Vector3(0.0, 0.0, -1.0)],
+	]
+	for sp in specs:
+		var gr := GrindRailScript.create_from_points(
+			PackedVector3Array([sp[1], sp[2]]),
+			String(sp[0]),
+			sp[3],
+			0.88,
+			3.4
+		)
+		rail_holder.add_child(gr)
 
 
 # -------------------------------------------------------------------------
@@ -409,6 +433,20 @@ func _mount_instanced_hero_stone_lions() -> void:
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_gen_root.add_child(mmi)
 
+	# Dedicated box colliders matching each Tripo Hero Stone Lion post & pedestal (0.56 x 1.78 x 0.44)
+	for i in range(final_xforms.size()):
+		var xf: Transform3D = final_xforms[i]
+		var l_body := StaticBody3D.new()
+		l_body.name = "HeroLionPostCollider_%02d" % i
+		var l_col := CollisionShape3D.new()
+		var l_box := BoxShape3D.new()
+		l_box.size = Vector3(0.56, TRIPO_LION_HEIGHT, 0.44)
+		l_col.shape = l_box
+		l_col.position = Vector3(0.0, TRIPO_LION_HEIGHT * 0.5, 0.0)
+		l_body.add_child(l_col)
+		l_body.transform = Transform3D(xf.basis.orthonormalized(), xf.origin)
+		_gen_root.add_child(l_body)
+
 	# Lightweight 12-tri box shadow proxy per hero lion pillar (cuts ~176K redundant shadow-cascade tris!)
 	var proxy_mm := MultiMesh.new()
 	proxy_mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -453,7 +491,7 @@ func _build_scanned_rocks_and_boulders() -> void:
 		[slot_garden, Vector3(8.70, -0.05, -17.0), 1.08, 1.7, Vector3(0.95, 1.0, 0.95), true, true],
 		[slot_shore, Vector3(8.20, -0.05, -37.4), 1.18, 2.5, Vector3(1.05, 1.0, 1.0), true, true],
 		[slot_garden, Vector3(11.75, -0.05, -53.8), 0.96, 4.1, Vector3(0.90, 0.95, 0.90), true, true],
-		[slot_shore, Vector3(-2.45, -0.04, -53.6), 1.05, 5.2, Vector3(0.90, 0.95, 0.90), true, true],
+		[slot_shore, Vector3(-4.65, -0.06, -46.5), 1.05, 5.2, Vector3(0.90, 0.95, 0.90), true, true],
 
 		# Courtyard left-side scholar rocks (matching 04.jpeg foreground left!)
 		[slot_shore, Vector3(-3.85, -0.06, -3.2), 1.32, 0.9, Vector3(1.0, 1.08, 1.0), true, true],
@@ -461,10 +499,10 @@ func _build_scanned_rocks_and_boulders() -> void:
 		[slot_garden, Vector3(-4.55, -0.06, -37.5), 1.15, 4.6, Vector3(0.92, 1.0, 0.92), true, true],
 
 		# Low snow-capped shoreline boulders sitting on frozen Kunming Lake ice outside embankment (04.jpeg right!)
-		[slot_boulder, Vector3(11.75, -1.24, -18.5), 0.68, 0.7, Vector3(0.82, 0.95, 0.78), false, false],
-		[slot_shore, Vector3(12.10, -1.24, -32.2), 0.78, 2.3, Vector3(1.15, 0.85, 1.05), false, false],
-		[slot_garden, Vector3(11.45, -1.22, -35.8), 0.62, 3.9, Vector3(0.95, 0.85, 0.95), false, false],
-		[slot_boulder, Vector3(15.30, -1.24, -56.2), 0.72, 1.4, Vector3(0.85, 0.95, 0.82), false, false],
+		[slot_boulder, Vector3(11.75, -1.24, -18.5), 0.68, 0.7, Vector3(0.82, 0.95, 0.78), true, false],
+		[slot_shore, Vector3(12.10, -1.24, -32.2), 0.78, 2.3, Vector3(1.15, 0.85, 1.05), true, false],
+		[slot_garden, Vector3(11.45, -1.22, -35.8), 0.62, 3.9, Vector3(0.95, 0.85, 0.95), true, false],
+		[slot_boulder, Vector3(15.30, -1.24, -56.2), 0.72, 1.4, Vector3(0.85, 0.95, 0.82), true, false],
 	]
 
 	if not have_scanned:
@@ -477,6 +515,7 @@ func _build_scanned_rocks_and_boulders() -> void:
 
 	# Group scanned rock placements by (slot, cast_shadow) for ultra-clean MultiMeshInstance3D GPU instancing!
 	var groups: Dictionary = {}
+	var mesh_cache: Dictionary = {}
 	for i in range(rock_placements.size()):
 		var rp: Array = rock_placements[i]
 		var slot: String = String(rp[0])
@@ -491,6 +530,21 @@ func _build_scanned_rocks_and_boulders() -> void:
 		var add_col: bool = bool(rp[5])
 		var shadow_on: bool = bool(rp[6])
 
+		if not mesh_cache.has(slot):
+			mesh_cache[slot] = AssetCatalog.extract_normalized_mesh_data(slot, 1.0, {
+				"albedo_tint": Color(0.92, 0.91, 0.90),
+				"snow_amount": 0.84,
+				"snow_threshold": 0.44,
+				"snow_softness": 0.24,
+				"noise_scale": 0.70,
+				"glint_strength": 0.14,
+				"normal_scale": 1.05,
+				"roughness_val": 0.88,
+			})
+		var slot_data: Dictionary = mesh_cache[slot]
+		if slot_data.is_empty() or not (slot_data.get("mesh") is Mesh):
+			continue
+
 		var gkey := "%s_%d" % [slot, 1 if shadow_on else 0]
 		if not groups.has(gkey):
 			groups[gkey] = {
@@ -502,13 +556,22 @@ func _build_scanned_rocks_and_boulders() -> void:
 		(groups[gkey]["xforms"] as Array).append(xf)
 
 		if add_col:
+			var mesh_aabb := (slot_data["mesh"] as Mesh).get_aabb()
+			var col_scale := smul * target_h
 			var body := StaticBody3D.new()
 			body.name = "RockCollider_%02d" % i
+			body.position = pos
+			body.rotation.y = yaw
 			var col := CollisionShape3D.new()
-			var sph := SphereShape3D.new()
-			sph.radius = target_h * 0.62
-			col.shape = sph
-			col.position = pos + Vector3(0.0, target_h * 0.42, 0.0)
+			var box := BoxShape3D.new()
+			box.size = Vector3(
+				maxf(0.25, mesh_aabb.size.x * col_scale.x * 0.94),
+				maxf(0.25, mesh_aabb.size.y * col_scale.y * 0.95),
+				maxf(0.25, mesh_aabb.size.z * col_scale.z * 0.94)
+			)
+			col.shape = box
+			var center_local := mesh_aabb.position + mesh_aabb.size * 0.5
+			col.position = Vector3(center_local.x * col_scale.x, center_local.y * col_scale.y, center_local.z * col_scale.z)
 			body.add_child(col)
 			holder.add_child(body)
 
@@ -520,19 +583,7 @@ func _build_scanned_rocks_and_boulders() -> void:
 		if xforms.is_empty():
 			continue
 
-		# Extract unit-height (1.0m) normalized mesh once, then scale per-instance cleanly by target_h!
-		var mesh_data := AssetCatalog.extract_normalized_mesh_data(slot, 1.0, {
-			"albedo_tint": Color(0.92, 0.91, 0.90),
-			"snow_amount": 0.84,
-			"snow_threshold": 0.44,
-			"snow_softness": 0.24,
-			"noise_scale": 0.70,
-			"glint_strength": 0.14,
-			"normal_scale": 1.05,
-			"roughness_val": 0.88,
-		})
-		if mesh_data.is_empty() or not (mesh_data.get("mesh") is Mesh):
-			continue
+		var mesh_data: Dictionary = mesh_cache[slot]
 
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D

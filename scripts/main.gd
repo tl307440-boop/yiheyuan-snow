@@ -27,10 +27,17 @@ var bridge_approach: Node3D
 
 
 func _ready() -> void:
+	_cleanup_editor_bridge_previews()
 	_mount_optional_world_expansions()
 	_mount_ice_playground()
 	_wire_subsystems()
 	_check_cli_verify_hook()
+
+
+func _cleanup_editor_bridge_previews() -> void:
+	for child in get_children():
+		if child != player_walker and String(child.name).begins_with("LolitaPlayer"):
+			child.queue_free()
 
 
 func _exit_tree() -> void:

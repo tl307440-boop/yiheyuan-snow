@@ -23,6 +23,7 @@ var _time: float = 0.0
 const STAGGER_SPREAD_SEC := 0.42
 const RAMP_DURATION_SEC := 0.26
 const HERO_FRIEZE_PATH := "res://assets/models/architecture/corridor_painted_frieze_v1.glb"
+const SeatAnchorScript = preload("res://scripts/world/seat_anchor.gd")
 
 
 var _batched_root: Node3D = null
@@ -31,9 +32,62 @@ var _batched_root: Node3D = null
 func _ready() -> void:
 	_collect_lantern_modules()
 	_batch_static_corridor_geometry()
+	_ensure_corridor_seat_anchors()
 	_target_intensity = clampf(initial_lantern_intensity, 0.0, 1.0)
 	_apply_immediate_intensity(_target_intensity)
 	_add_hero_painted_frieze()
+
+
+func _ensure_corridor_seat_anchors() -> void:
+	var existing := get_node_or_null("CorridorSeatAnchors") as Node3D
+	if existing != null and is_instance_valid(existing):
+		return
+	var root := Node3D.new()
+	root.name = "CorridorSeatAnchors"
+	add_child(root)
+	var specs := [
+		{
+			"name": "CorridorSeatFront",
+			"id": "corridor_front",
+			"pos": Vector3(1.80, 0.0, -6.0),
+			"yaw": PI * 0.5,
+			"label": "长廊前段 · 远眺佛香阁",
+			"look": Vector3(168.0, 22.0, -295.0),
+			"orbit": Vector3(-1.35, 0.32, -1.95),
+		},
+		{
+			"name": "CorridorSeatWillow",
+			"id": "corridor_willow",
+			"pos": Vector3(1.80, 0.0, -22.0),
+			"yaw": PI * 0.5,
+			"label": "垂柳畔 · 凭栏赏雪",
+			"look": Vector3(145.0, 12.0, -215.0),
+			"orbit": Vector3(-1.35, 0.32, -1.95),
+		},
+		{
+			"name": "CorridorSeatLakeside",
+			"id": "corridor_lakeside",
+			"pos": Vector3(1.80, 0.0, -42.0),
+			"yaw": PI * 0.5,
+			"label": "水榭南轩 · 观昆明湖",
+			"look": Vector3(178.0, 20.0, -310.0),
+			"orbit": Vector3(-1.35, 0.32, -1.95),
+		},
+	]
+	for spec in specs:
+		var sa := SeatAnchorScript.new()
+		sa.name = String(spec["name"])
+		sa.seat_id = String(spec["id"])
+		sa.seat_label = String(spec["label"])
+		sa.prompt_text = "[E] 坐下赏雪 · 聆听《发如雪》"
+		sa.seat_height = 0.6575
+		sa.use_look_target_world = true
+		sa.look_target_world = spec["look"]
+		sa.camera_orbit_local = spec["orbit"]
+		sa.is_pavilion = false
+		sa.position = spec["pos"]
+		sa.rotation.y = float(spec["yaw"])
+		root.add_child(sa)
 
 
 func _add_hero_painted_frieze() -> void:
@@ -117,27 +171,58 @@ func _collect_lantern_modules() -> void:
 		_lantern_phases[i] = float(i) * 1.17 + 0.35
 
 
-## Returns 3 scenic lakeside Meirenkao (美人靠) bench anchors inside closed +X corridor bays
-## for the "静坐观雪" seated viewing mode (`{position: Vector3, look_target: Vector3, label: String}`).
+## Returns all scenic Meirenkao & EndPavilion SeatAnchors (`{id, position, facing_yaw, seat_height, look_target, camera_orbit_local, label, prompt, is_pavilion}`).
 func get_bench_spots() -> Array[Dictionary]:
-	var spots: Array[Dictionary] = [
+	var spots: Array[Dictionary] = []
+	if is_inside_tree():
+		for node in get_tree().get_nodes_in_group("seat_anchors"):
+			if node is SeatAnchor:
+				spots.append((node as SeatAnchor).to_spot_dict())
+	if spots.is_empty():
+		var stack: Array[Node] = [self]
+		while not stack.is_empty():
+			var n: Node = stack.pop_back()
+			if n is SeatAnchor:
+				spots.append((n as SeatAnchor).to_spot_dict())
+			for child in n.get_children():
+				stack.append(child)
+	if not spots.is_empty():
+		return spots
+	return [
 		{
-			"position": to_global(Vector3(1.74, 0.0, -6.0)),
+			"id": "corridor_front",
+			"position": to_global(Vector3(1.80, 0.0, -6.0)),
+			"facing_yaw": PI * 0.5,
+			"seat_height": 0.6575,
 			"look_target": Vector3(168.0, 22.0, -295.0),
+			"camera_orbit_local": Vector3(-1.35, 0.32, -1.95),
 			"label": "长廊前段 · 远眺佛香阁",
+			"prompt": "[E] 坐下赏雪 · 聆听《发如雪》",
+			"is_pavilion": false,
 		},
 		{
-			"position": to_global(Vector3(1.74, 0.0, -22.0)),
+			"id": "corridor_willow",
+			"position": to_global(Vector3(1.80, 0.0, -22.0)),
+			"facing_yaw": PI * 0.5,
+			"seat_height": 0.6575,
 			"look_target": Vector3(145.0, 12.0, -215.0),
+			"camera_orbit_local": Vector3(-1.35, 0.32, -1.95),
 			"label": "垂柳畔 · 凭栏赏雪",
+			"prompt": "[E] 坐下赏雪 · 聆听《发如雪》",
+			"is_pavilion": false,
 		},
 		{
-			"position": to_global(Vector3(1.74, 0.0, -42.0)),
+			"id": "corridor_lakeside",
+			"position": to_global(Vector3(1.80, 0.0, -42.0)),
+			"facing_yaw": PI * 0.5,
+			"seat_height": 0.6575,
 			"look_target": Vector3(178.0, 20.0, -310.0),
+			"camera_orbit_local": Vector3(-1.35, 0.32, -1.95),
 			"label": "水榭南轩 · 观昆明湖",
+			"prompt": "[E] 坐下赏雪 · 聆听《发如雪》",
+			"is_pavilion": false,
 		},
 	]
-	return spots
 
 
 ## Sets the corridor lantern brightness (0.0 = dim/daytime, 1.0 = full warm amber glow),

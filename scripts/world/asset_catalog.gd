@@ -507,7 +507,7 @@ static func instantiate_normalized(
 
 	if bool(options.get("add_collider", false)):
 		var norm_size := aabb.size * scale_f
-		var col_scale: float = float(options.get("collider_shrink", 0.85))
+		var col_scale: float = float(options.get("collider_shrink", 0.95))
 		var body := StaticBody3D.new()
 		body.name = "AssetCollider"
 		var surf_type: String = String(options.get("surface_type", ""))

@@ -2,6 +2,7 @@ extends Node3D
 ## Ice access stairs from the viewing terrace, packed-snow kicker ramps, and lake flock.
 
 const LAKE_ICE_Y := -1.2
+const GrindRailScript := preload("res://scripts/world/grind_rail.gd")
 const SNOW_DIFF := "res://assets/textures/pbr/snow/snow_diff.jpg"
 const SNOW_NOR := "res://assets/textures/pbr/snow/snow_nor_gl.png"
 const SNOW_RGH := "res://assets/textures/pbr/snow/snow_rough.png"
@@ -302,13 +303,13 @@ func _build_ice_grind_rails() -> void:
 	var snow: Material = LakesideBuilder.mat_snow_thick()
 	# East wall centre is x=10.5 / x=14.0; terrace south wall is z=-68. Sit rails on the ice foot.
 	var runs := [
-		[Vector3(9.52, LAKE_ICE_Y, -9.5), Vector3(9.52, LAKE_ICE_Y, -49.8), "EastIceCoping", Vector3(1.0, 0.0, 0.0)],
-		[Vector3(13.02, LAKE_ICE_Y, -53.4), Vector3(13.02, LAKE_ICE_Y, -67.2), "TerraceEastIceCoping", Vector3(1.0, 0.0, 0.0)],
-		[Vector3(13.4, LAKE_ICE_Y, -68.78), Vector3(6.95, LAKE_ICE_Y, -68.78), "TerraceSouthEastIceCoping", Vector3(0.0, 0.0, 1.0)],
-		[Vector3(3.05, LAKE_ICE_Y, -68.78), Vector3(-3.45, LAKE_ICE_Y, -68.78), "TerraceSouthWestIceCoping", Vector3(0.0, 0.0, 1.0)],
+		[Vector3(9.52, LAKE_ICE_Y, -9.5), Vector3(9.52, LAKE_ICE_Y, -49.8), "EastIceCoping", Vector3(1.0, 0.0, 0.0), Vector3(1.0, 0.0, 0.0)],
+		[Vector3(13.02, LAKE_ICE_Y, -53.4), Vector3(13.02, LAKE_ICE_Y, -67.2), "TerraceEastIceCoping", Vector3(1.0, 0.0, 0.0), Vector3(1.0, 0.0, 0.0)],
+		[Vector3(13.4, LAKE_ICE_Y, -68.78), Vector3(6.95, LAKE_ICE_Y, -68.78), "TerraceSouthEastIceCoping", Vector3(0.0, 0.0, 1.0), Vector3(0.0, 0.0, -1.0)],
+		[Vector3(3.05, LAKE_ICE_Y, -68.78), Vector3(-3.45, LAKE_ICE_Y, -68.78), "TerraceSouthWestIceCoping", Vector3(0.0, 0.0, 1.0), Vector3(0.0, 0.0, -1.0)],
 	]
 	for spec in runs:
-		_add_grind_rail(holder, spec[0], spec[1], String(spec[2]), spec[3], marble, coping, relief, snow)
+		_add_grind_rail(holder, spec[0], spec[1], String(spec[2]), spec[3], spec[4], marble, coping, relief, snow)
 
 
 func _add_grind_rail(
@@ -317,6 +318,7 @@ func _add_grind_rail(
 	b: Vector3,
 	rail_name: String,
 	wall_dir: Vector3,
+	open_side: Vector3,
 	marble: Material,
 	coping: Material,
 	relief: Material,
@@ -333,11 +335,18 @@ func _add_grind_rail(
 	rail.position = Vector3(mid.x, LAKE_ICE_Y, mid.z)
 	rail.rotation.y = yaw
 	rail.add_to_group("ice_grind_rail")
-	rail.set_meta("grind_a", a)
-	rail.set_meta("grind_b", b)
-	rail.set_meta("grind_top_y", LAKE_ICE_Y + 0.584)
 	rail.set_meta("surface_type", "stone")
 	parent.add_child(rail)
+
+	var top_y := LAKE_ICE_Y + 0.584
+	var gr := GrindRailScript.create_from_points(
+		PackedVector3Array([Vector3(a.x, top_y, a.z), Vector3(b.x, top_y, b.z)]),
+		rail_name + "_GrindRail",
+		open_side,
+		0.88,
+		3.4
+	)
+	parent.add_child(gr)
 
 	var wall_local := rail.transform.basis.inverse() * wall_dir.normalized()
 	wall_local.y = 0.0

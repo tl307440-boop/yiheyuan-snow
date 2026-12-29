@@ -12,6 +12,7 @@ class_name BridgeApproach
 
 const TRIPO_LION_HEIGHT := 1.72
 const TRIPO_LION_YAW_FIX := -PI * 0.5 # stone_lion.glb faces +X -> -PI/2 aligns front to +Z
+const GrindRailScript := preload("res://scripts/world/grind_rail.gd")
 
 const ARCH_COUNT := 4
 const CAMBER_START_T := 0.16
@@ -449,11 +450,13 @@ func _build_bridge_balustrades_and_lions() -> void:
 	var post_count := 13 # 13 bays -> 14 posts per side!
 	var has_glb_lion := AssetCatalog.has_asset("stone_lion")
 	var lion_xforms: Array[Transform3D] = []
+	var bridge_rail_curves: Array = []
 
 	for side: float in [-1.0, 1.0]:
 		var side_name := "East" if side > 0.0 else "West"
 		var rail_pts: Array[Vector3] = []
 		var rail_normals: Array[Vector3] = []
+		var curve_pts := PackedVector3Array()
 
 		for p_i in range(post_count + 1):
 			var t := float(p_i) / float(post_count)
@@ -465,6 +468,7 @@ func _build_bridge_balustrades_and_lions() -> void:
 			var post_pos := c + right * (side * hw)
 			rail_pts.append(post_pos)
 			rail_normals.append(right * side)
+			curve_pts.append(post_pos + Vector3(0.0, 0.975, 0.0))
 
 			# Place Tripo Hero Guardian Stone Lion on every post from index 1..post_count (skipping index 0
 			# on East side where LakesidePromenade already places a corner post at (10.22, 4.0)!)
@@ -517,6 +521,12 @@ func _build_bridge_balustrades_and_lions() -> void:
 				true
 			)
 
+		bridge_rail_curves.append([
+			"Bridge%sCurvedRail" % side_name,
+			curve_pts,
+			Vector3(side, 0.0, 0.0),
+		])
+
 	# Closed end railing at z = +38.0 (t = 1.0) so player walks safely to bridgehead overlook
 	var end_fr := _frame_at(1.0)
 	var end_c: Vector3 = end_fr["pos"]
@@ -550,6 +560,13 @@ func _build_bridge_balustrades_and_lions() -> void:
 		batched_rails,
 		"BridgeRail"
 	)
+
+	var gr_holder := Node3D.new()
+	gr_holder.name = "BridgeGrindRails"
+	_gen_root.add_child(gr_holder)
+	for rc in bridge_rail_curves:
+		var gr := GrindRailScript.create_from_points(rc[1], String(rc[0]), rc[2], 0.88, 3.6)
+		gr_holder.add_child(gr)
 
 	# GPU-Instance all Hero Tripo Stone Lion pillars in 1 Draw Call (+ 1 shadow proxy MultiMesh)
 	if has_glb_lion and not lion_xforms.is_empty():
@@ -614,3 +631,17 @@ func _build_bridge_balustrades_and_lions() -> void:
 			pmmi.multimesh = pmm
 			pmmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_SHADOWS_ONLY
 			_gen_root.add_child(pmmi)
+
+			# Solid per-pillar colliders so snowskate & rider cannot clip bridge stone lion bases
+			for idx in range(final_xforms.size()):
+				var xf: Transform3D = final_xforms[idx]
+				var lb := StaticBody3D.new()
+				lb.name = "BridgeLionPostCollider_%02d" % idx
+				var lc := CollisionShape3D.new()
+				var lbox := BoxShape3D.new()
+				lbox.size = Vector3(0.54, TRIPO_LION_HEIGHT, 0.43)
+				lc.shape = lbox
+				lc.position = Vector3(0.0, TRIPO_LION_HEIGHT * 0.5, 0.0)
+				lb.add_child(lc)
+				lb.transform = Transform3D(xf.basis.orthonormalized(), xf.origin)
+				_gen_root.add_child(lb)

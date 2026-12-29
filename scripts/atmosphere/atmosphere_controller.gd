@@ -166,6 +166,21 @@ func get_active_sky_mode() -> String:
 	return _active_sky_mode
 
 
+func get_sun_direction() -> Vector3:
+	var st := _sample_state_at_hours(current_time_hours)
+	return (st["sun_dir_sky"] as Vector3).normalized()
+
+
+func get_sun_color() -> Color:
+	var st := _sample_state_at_hours(current_time_hours)
+	return st["sun_color"] as Color
+
+
+func get_night_factor() -> float:
+	var st := _sample_state_at_hours(current_time_hours)
+	return clampf(float(st["night_lighting"]), 0.0, 1.0)
+
+
 func refresh_hdri_assets() -> int:
 	_hdri_slots = [null, null, null]
 	_hdri_names = ["", "", ""]
@@ -212,6 +227,13 @@ func refresh_hdri_assets() -> int:
 			if _hdri_slots[2] == null:
 				_hdri_slots[2] = tex
 				_hdri_names[2] = file_name
+		elif is_dusk:
+			# Prefer dusk HDRI for 16:25 sunset/snow slot over generic overcast HDRI
+			_hdri_slots[0] = tex
+			_hdri_names[0] = file_name
+			if fallback_day_tex == null:
+				fallback_day_tex = tex
+				fallback_day_name = file_name
 		elif is_overcast:
 			if _hdri_slots[0] == null:
 				_hdri_slots[0] = tex
@@ -223,13 +245,6 @@ func refresh_hdri_assets() -> int:
 			if _hdri_slots[1] == null:
 				_hdri_slots[1] = tex
 				_hdri_names[1] = file_name
-			if fallback_day_tex == null:
-				fallback_day_tex = tex
-				fallback_day_name = file_name
-		elif is_dusk:
-			if _hdri_slots[0] == null:
-				_hdri_slots[0] = tex
-				_hdri_names[0] = file_name
 			if fallback_day_tex == null:
 				fallback_day_tex = tex
 				fallback_day_name = file_name
@@ -366,22 +381,22 @@ func _ensure_environment_setup() -> void:
 	_env.set_glow_level(5, 0.0)
 	_env.set_glow_level(6, 0.0)
 
-	# --- Realistic snow-overcast GI / AO / reflections (RTX 3060 Ti, Forward+) ---
+	# --- Realistic winter sun/shadow GI, contact AO & reflections (RTX 3060 Ti, Forward+) ---
 	_env.ssao_enabled = true
-	_env.ssao_radius = 1.35
-	_env.ssao_intensity = 3.1
-	_env.ssao_power = 2.0
-	_env.ssao_detail = 0.65
+	_env.ssao_radius = 0.95
+	_env.ssao_intensity = 3.4
+	_env.ssao_power = 2.2
+	_env.ssao_detail = 0.85
 	_env.ssao_horizon = 0.06
 	_env.ssao_sharpness = 0.98
-	_env.ssao_light_affect = 0.38
+	_env.ssao_light_affect = 0.42
 	_env.ssao_ao_channel_affect = 0.0
 
 	_env.ssil_enabled = true
-	_env.ssil_radius = 5.0
-	_env.ssil_intensity = 1.6
+	_env.ssil_radius = 4.5
+	_env.ssil_intensity = 1.25
 	_env.ssil_sharpness = 0.98
-	_env.ssil_normal_rejection = 0.96
+	_env.ssil_normal_rejection = 0.94
 
 	_env.ssr_enabled = true
 	_env.ssr_max_steps = 64
@@ -394,101 +409,102 @@ func _ensure_environment_setup() -> void:
 	_env.sdfgi_min_cell_size = 0.25
 	_env.sdfgi_use_occlusion = true
 	_env.sdfgi_read_sky_light = true
-	_env.sdfgi_energy = 1.0
+	_env.sdfgi_energy = 0.72
 
 	_env.adjustment_enabled = true
 	_env.adjustment_brightness = 1.0
-	_env.adjustment_contrast = 1.16
-	_env.adjustment_saturation = 1.0
+	_env.adjustment_contrast = 1.12
+	_env.adjustment_saturation = 1.04
 
 	if _sun_light != null:
 		_sun_light.shadow_enabled = true
-		_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-		_sun_light.directional_shadow_split_1 = 0.22
-		_sun_light.directional_shadow_max_distance = 135.0
+		_sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+		_sun_light.directional_shadow_split_1 = 0.08
+		_sun_light.directional_shadow_split_2 = 0.22
+		_sun_light.directional_shadow_split_3 = 0.50
+		_sun_light.directional_shadow_max_distance = 160.0
 		_sun_light.directional_shadow_blend_splits = true
-		_sun_light.shadow_bias = 0.04
-		_sun_light.shadow_normal_bias = 1.4
-		_sun_light.shadow_blur = 1.25
+		_sun_light.shadow_bias = 0.025
+		_sun_light.shadow_normal_bias = 1.1
+		_sun_light.shadow_blur = 1.0
 
 
 func _init_presets() -> void:
 	_presets = [
-		# 0: 16:25 暮雪 — Ref 05.jpeg (warm golden low winter sun & blue shadows)
+		# 0: 16:25 暮雪 — Ref 05.jpeg (crisp low-angle warm winter sun vs cool blue shadows)
 		{
 			"time_label": "16:25",
 			"weather_label": "暮雪",
-			# Cold overcast snow-day: soft diffused cool sky light, weak directional sun, crisp shadows from AO
-			"sun_dir_sky": Vector3(-0.44, 0.70, 0.46).normalized(),
-			"sun_color": Color(0.88, 0.92, 0.98),
-			"sun_energy": 0.86,
-			"shadow_opacity": 0.72,
-			"sky_top": Color(0.50, 0.56, 0.65),
-			"sky_horizon": Color(0.80, 0.84, 0.90),
+			"sun_dir_sky": Vector3(-0.66, 0.34, 0.67).normalized(),
+			"sun_color": Color(1.0, 0.90, 0.76),
+			"sun_energy": 2.05,
+			"shadow_opacity": 0.88,
+			"sky_top": Color(0.38, 0.48, 0.62),
+			"sky_horizon": Color(0.84, 0.84, 0.87),
 			"sky_curve": 0.22,
-			"ground_bottom": Color(0.31, 0.35, 0.41),
-			"ground_horizon": Color(0.60, 0.65, 0.71),
-			"sky_energy": 1.65,
-			"hdri_energy": 2.05,
-			"sun_angle_max": 44.0,
-			"ambient_color": Color(0.44, 0.52, 0.66),
-			"ambient_energy": 0.30,
-			"ambient_sky_contrib": 0.58,
-			"fog_color": Color(0.68, 0.73, 0.80),
+			"ground_bottom": Color(0.28, 0.33, 0.41),
+			"ground_horizon": Color(0.60, 0.65, 0.72),
+			"sky_energy": 1.05,
+			"hdri_energy": 0.82,
+			"sun_angle_max": 30.0,
+			"ambient_color": Color(0.32, 0.44, 0.64),
+			"ambient_energy": 0.24,
+			"ambient_sky_contrib": 0.36,
+			"fog_color": Color(0.72, 0.76, 0.83),
 			"fog_density": 0.00024,
 			"fog_aerial": 0.28,
-			"fog_sun_scatter": 0.06,
-			"vfog_density": 0.00040,
-			"vfog_albedo": Color(0.72, 0.77, 0.85),
-			"vfog_anisotropy": 0.22,
-			"vfog_length": 70.0,
+			"fog_sun_scatter": 0.16,
+			"vfog_density": 0.0014,
+			"vfog_albedo": Color(0.84, 0.88, 0.95),
+			"vfog_anisotropy": 0.46,
+			"vfog_length": 75.0,
 			"vfog_sky_affect": 0.14,
-			"glow_intensity": 0.16,
-			"glow_strength": 0.50,
+			"glow_intensity": 0.18,
+			"glow_strength": 0.52,
 			"glow_bloom": 0.02,
-			"glow_threshold": 1.36,
-			"exposure": 0.86,
+			"glow_threshold": 1.28,
+			"exposure": 0.92,
 			"snow_intensity": 0.34,
 			"flake_tint": Color(1.0, 0.98, 0.96, 0.55),
 			"wind_vec": Vector3(0.42, 0.0, 0.16),
 			"lantern_intensity": 0.20,
 			"night_lighting": 0.0,
-			"lake_sun_tint": Color(0.80, 0.87, 0.96),
+			"lake_sun_tint": Color(0.92, 0.90, 0.88),
 			"lake_night_factor": 0.0,
 		},
 		# 1: 17:45 蓝调飘雪 — Ref 04.jpeg (cold Prussian blue dusk, clear distant silhouette & drifting snow)
 		{
 			"time_label": "17:45",
 			"weather_label": "蓝调飘雪",
-			"sun_dir_sky": Vector3(-0.76, 0.15, 0.62).normalized(),
-			"sun_color": Color(0.76, 0.84, 0.96),
-			"sun_energy": 0.88,
-			"shadow_opacity": 0.82,
-			"sky_top": Color(0.27, 0.37, 0.51),
-			"sky_horizon": Color(0.68, 0.75, 0.84),
+			"sun_dir_sky": Vector3(-0.74, 0.18, 0.65).normalized(),
+			"sun_color": Color(0.84, 0.86, 0.98),
+			"sun_energy": 1.15,
+			"shadow_opacity": 0.86,
+			"sky_top": Color(0.24, 0.34, 0.49),
+			"sky_horizon": Color(0.66, 0.74, 0.84),
 			"sky_curve": 0.28,
-			"ground_bottom": Color(0.30, 0.38, 0.50),
-			"ground_horizon": Color(0.64, 0.71, 0.81),
-			"sky_energy": 1.04,
-			"hdri_energy": 0.56,
-			"sun_angle_max": 38.0,
-			"ambient_color": Color(0.56, 0.68, 0.86),
-			"ambient_energy": 0.78,
-			"ambient_sky_contrib": 0.70,
-			"fog_color": Color(0.66, 0.74, 0.84),
-			"fog_density": 0.0017,
-			"fog_aerial": 0.44,
-			"fog_sun_scatter": 0.08,
-			"vfog_density": 0.0066,
-			"vfog_albedo": Color(0.76, 0.83, 0.92),
-			"vfog_anisotropy": 0.24,
+			"ground_bottom": Color(0.28, 0.36, 0.48),
+			"ground_horizon": Color(0.62, 0.69, 0.79),
+			"sky_energy": 0.92,
+			"hdri_energy": 0.45,
+			"sun_angle_max": 34.0,
+			"ambient_color": Color(0.44, 0.58, 0.80),
+			"ambient_energy": 0.44,
+			"ambient_sky_contrib": 0.48,
+			"fog_color": Color(0.64, 0.73, 0.84),
+			"fog_density": 0.0014,
+			"fog_aerial": 0.42,
+			"fog_sun_scatter": 0.10,
+			"vfog_density": 0.0042,
+			"vfog_albedo": Color(0.74, 0.82, 0.92),
+			"vfog_anisotropy": 0.28,
 			"vfog_length": 90.0,
-			"vfog_sky_affect": 0.22,
+			"vfog_sky_affect": 0.20,
 			"glow_intensity": 0.46,
 			"glow_strength": 0.82,
 			"glow_bloom": 0.08,
 			"glow_threshold": 1.05,
-			"exposure": 1.01,
+			"exposure": 0.98,
 			"snow_intensity": 0.92,
 			"flake_tint": Color(0.92, 0.96, 1.0, 0.74),
 			"wind_vec": Vector3(0.68, 0.0, 0.28),
@@ -501,10 +517,10 @@ func _init_presets() -> void:
 		{
 			"time_label": "19:41",
 			"weather_label": "雪夜亮灯",
-			"sun_dir_sky": Vector3(-0.62, 0.46, 0.63).normalized(),
-			"sun_color": Color(0.48, 0.64, 0.94),
-			"sun_energy": 0.46,
-			"shadow_opacity": 0.64,
+			"sun_dir_sky": Vector3(-0.58, 0.42, 0.69).normalized(),
+			"sun_color": Color(0.54, 0.70, 1.0),
+			"sun_energy": 0.68,
+			"shadow_opacity": 0.78,
 			"sky_top": Color(0.036, 0.072, 0.145),
 			"sky_horizon": Color(0.115, 0.185, 0.305),
 			"sky_curve": 0.24,
@@ -513,23 +529,23 @@ func _init_presets() -> void:
 			"sky_energy": 0.72,
 			"hdri_energy": 0.26,
 			"sun_angle_max": 18.0,
-			"ambient_color": Color(0.33, 0.47, 0.71),
-			"ambient_energy": 0.80,
-			"ambient_sky_contrib": 0.40,
+			"ambient_color": Color(0.30, 0.44, 0.70),
+			"ambient_energy": 0.42,
+			"ambient_sky_contrib": 0.36,
 			"fog_color": Color(0.12, 0.19, 0.31),
-			"fog_density": 0.0016,
-			"fog_aerial": 0.38,
-			"fog_sun_scatter": 0.05,
-			"vfog_density": 0.0062,
+			"fog_density": 0.0014,
+			"fog_aerial": 0.36,
+			"fog_sun_scatter": 0.06,
+			"vfog_density": 0.0046,
 			"vfog_albedo": Color(0.28, 0.38, 0.54),
 			"vfog_anisotropy": 0.36,
 			"vfog_length": 90.0,
-			"vfog_sky_affect": 0.18,
+			"vfog_sky_affect": 0.16,
 			"glow_intensity": 0.62,
 			"glow_strength": 0.92,
 			"glow_bloom": 0.14,
-			"glow_threshold": 0.92,
-			"exposure": 1.05,
+			"glow_threshold": 0.96,
+			"exposure": 1.04,
 			"snow_intensity": 0.60,
 			"flake_tint": Color(0.76, 0.86, 0.99, 0.50),
 			"wind_vec": Vector3(0.56, 0.0, 0.22),

@@ -15,6 +15,7 @@ const TIMBER_UV_SCALE := Vector2(0.55, 1.45)
 const WADANG_LOTUS_SCENE_PATH := "res://assets/models/architecture/wadang_lotus_ornament_v1.glb"
 const PALACE_LANTERN_SCENE_PATH := "res://assets/models/architecture/palace_lantern_ornament_v1.glb"
 const DOUGONG_CAPITAL_SCENE_PATH := "res://assets/models/architecture/dougong_capital_v2.glb"
+const SeatAnchorScript = preload("res://scripts/world/seat_anchor.gd")
 
 const BAY_LENGTH := 4.0
 const CORRIDOR_WIDTH := 4.2
@@ -1736,6 +1737,42 @@ func _build_end_pavilion() -> void:
 	wc.position = Vector3(-cx, 0.425, 0.0)
 	wb.add_child(wc)
 	_gen_root.add_child(wb)
+
+	# Scenic SeatAnchors along PavilionWestBench (facing +X/+Z-open toward Kunming Lake & Foxiangge)
+	var seat_specs := [
+		{
+			"name": "PavilionWestSeatCenter",
+			"id": "pavilion_west_center",
+			"pos": Vector3(-2.20, 0.0, 0.0),
+			"yaw": -PI * 0.5,
+			"label": "尽头方亭 · 西栏观湖",
+			"look": Vector3(165.0, 14.0, -220.0),
+			"orbit": Vector3(1.10, 0.36, -1.98),
+		},
+		{
+			"name": "PavilionWestSeatNorth",
+			"id": "pavilion_west_north",
+			"pos": Vector3(-2.20, 0.0, -1.30),
+			"yaw": -PI * 0.44,
+			"label": "尽头方亭 · 北隅望阁",
+			"look": Vector3(185.0, 22.0, -310.0),
+			"orbit": Vector3(-1.05, 0.36, -1.92),
+		},
+	]
+	for spec in seat_specs:
+		var sa := SeatAnchorScript.new()
+		sa.name = String(spec["name"])
+		sa.seat_id = String(spec["id"])
+		sa.seat_label = String(spec["label"])
+		sa.prompt_text = "[E] 坐在亭中赏雪 · 聆听《发如雪》"
+		sa.seat_height = 0.6575
+		sa.use_look_target_world = true
+		sa.look_target_world = spec["look"]
+		sa.camera_orbit_local = spec["orbit"]
+		sa.is_pavilion = true
+		sa.position = spec["pos"]
+		sa.rotation.y = float(spec["yaw"])
+		_gen_root.add_child(sa)
 
 	# 4. Ornate Coffered Pavilion Ceiling (藻井) + Warm Night Eave Glow Accent Strip
 	_add_box(_gen_root, Vector3(0.0, col_h + 0.14, 0.0), Vector3(cx * 2.1, 0.14, cz * 2.1), dark_wood, "PavilionCeilingDeck")

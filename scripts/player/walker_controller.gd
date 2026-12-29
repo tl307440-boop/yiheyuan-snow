@@ -9,24 +9,37 @@ signal step_taken(surface_type: String, foot_pos: Vector3, yaw: float, is_left: 
 signal shelter_state_changed(is_sheltered: bool, surface_type: String)
 signal walk_time_changed(total_walk_time: float)
 signal view_mode_changed(is_third_person: bool)
+signal player_state_changed(new_state: int)
+
+enum PlayerState { WALK, SKATE, SIT }
 
 const FOOTPRINT_ALBEDO_PATH := "res://assets/textures/environment/footprint_boot_albedo.png"
 const FOOTPRINT_NORMAL_PATH := "res://assets/textures/environment/footprint_boot_normal.png"
 const ORIGINAL_GLB := "res://assets/models/characters/winter_walker.glb"
-const DEFAULT_CHARACTER_GLB := "res://assets/models/characters/winter_performer.glb"
+const LEGACY_PERFORMER_GLB := "res://assets/models/characters/winter_performer.glb"
+const TRIPO_BRIDGE_LOLITA_GLB := "res://TripoModels/LolitaPlayer/LolitaPlayer.glb"
+const LOLITA_CHARACTER_GLB := "res://assets/models/characters/LolitaPlayer.glb"
+const DEFAULT_CHARACTER_GLB := LOLITA_CHARACTER_GLB
+const LOLITA_CHARACTER_SHADER_PATH := "res://assets/shaders/lolita_character.gdshader"
 const WinterMotion = preload("res://scripts/player/winter_motion.gd")
+const LolitaMotionScript = preload("res://scripts/player/lolita_motion.gd")
 const SkateClothScript = preload("res://scripts/player/skate_cloth.gd")
 var motion: WinterMotion
+var lolita_motion: LolitaMotion
 var seat_weight := 0.0
 var seat_orbit := 0.0
 var seat_pitch := 0.0
+var player_state: PlayerState = PlayerState.WALK
 var _seat_anchor := Vector3.ZERO
+var _seat_facing_yaw: float = 0.34
+var _seat_height: float = 0.6575
+var _seat_cam_orbit: Vector3 = Vector3(-1.82, 0.34, 1.32)
 var _seat_tween: Tween
 
-@export var eye_height: float = 1.65
-@export var stroll_speed: float = 2.2
-@export var slow_walk_speed: float = 1.12
-@export var brisk_speed: float = 3.6
+@export var eye_height: float = 1.44
+@export var stroll_speed: float = 1.25
+@export var slow_walk_speed: float = 0.85
+@export var brisk_speed: float = 3.5
 @export var move_accel: float = 7.5
 @export var move_decel: float = 9.0
 @export var gravity: float = 18.0
@@ -34,17 +47,17 @@ var _seat_tween: Tween
 @export var look_damping: float = 13.5
 @export var min_pitch_deg: float = -76.0
 @export var max_pitch_deg: float = 78.0
-@export var bob_amplitude_y: float = 0.032
-@export var bob_amplitude_x: float = 0.015
-@export var stride_distance: float = 0.72
+@export var bob_amplitude_y: float = 0.026
+@export var bob_amplitude_x: float = 0.012
+@export var stride_distance: float = 0.60
 @export var max_footprints: int = 100
-@export var footprint_size: Vector3 = Vector3(0.22, 0.42, 0.34)
-@export var footprint_lateral_offset: float = 0.125
-@export var third_person_pivot_height: float = 1.62
-@export var third_person_shoulder_offset: float = 0.26
-@export var third_person_arm_length: float = 3.1
+@export var footprint_size: Vector3 = Vector3(0.17, 0.36, 0.26)
+@export var footprint_lateral_offset: float = 0.095
+@export var third_person_pivot_height: float = 1.40
+@export var third_person_shoulder_offset: float = 0.24
+@export var third_person_arm_length: float = 2.65
 @export var character_glb_path: String = DEFAULT_CHARACTER_GLB
-@export var character_target_height: float = 1.75
+@export var character_target_height: float = 1.58
 
 var current_surface_type: String = "stone"
 var is_sheltered: bool = true
@@ -57,7 +70,8 @@ var total_walk_time: float = 0.0
 @onready var _tp_rig: Node3D = get_node_or_null("ThirdPersonRig") as Node3D
 @onready var _tp_spring_arm: SpringArm3D = get_node_or_null("ThirdPersonRig/SpringArm3D") as SpringArm3D
 @onready var _tp_camera: Camera3D = get_node_or_null("ThirdPersonRig/SpringArm3D/ThirdPersonCamera") as Camera3D
-@onready var _character_root: Node3D = get_node_or_null("CharacterRoot") as Node3D
+@onready var _visual_decouple_root: Node3D = get_node_or_null("VisualDecoupleRoot") as Node3D
+@onready var _character_root: Node3D = find_child("CharacterRoot", true, false) as Node3D
 @onready var _ground_ray: RayCast3D = $GroundRay
 
 var _skate: SkateStateModule
@@ -71,7 +85,18 @@ var _camera_roll: float = 0.0
 var _fov_target: float = 60.0
 var _trick_camera: bool = false
 var _trick_restore_first_person: bool = false
+var _trick_restore_timer: SceneTreeTimer
 var _land_shake: float = 0.0
+var _visual_world_y: float = 0.0
+var _visual_world_y_init: bool = false
+var _visual_roll: float = 0.0
+var _visual_slope_lift: float = 0.0
+var _visual_slope_pitch: float = 0.0
+var _smooth_cam_y: float = 0.0
+var _smooth_cam_y_init: bool = false
+var _char_fill_light: DirectionalLight3D
+var _lolita_shader_mats: Array[ShaderMaterial] = []
+var _atmosphere_ctrl: AtmosphereController
 var _head_meshes: Array[MeshInstance3D] = []
 var _fp_fov: float = 60.0
 var _tp_fov: float = 56.0
@@ -84,6 +109,7 @@ var _tp_target_arm_len: float = 3.1
 var _photo_mode_override: bool = false
 var _character_model: Node3D
 var _skate_cloth
+var _is_legacy_performer: bool = false
 var _character_is_placeholder: bool = false
 var _anim_player: AnimationPlayer
 var _idle_anim_name: String = ""
@@ -127,6 +153,8 @@ func _ready() -> void:
 		_ground_ray.enabled = true
 
 	_ensure_input_map()
+	_ensure_visual_decouple_root()
+	_ensure_character_front_light()
 	_setup_unified_camera()
 	_setup_third_person_rig()
 	_load_character_visual()
@@ -135,6 +163,10 @@ func _ready() -> void:
 	_init_footprint_pool()
 	force_refresh_surface(true)
 	_body_yaw = rotation.y
+	_visual_world_y = global_position.y
+	_visual_world_y_init = true
+	_smooth_cam_y = global_position.y
+	_smooth_cam_y_init = true
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -154,6 +186,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 
 	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_L and lolita_motion != null:
+			lolita_motion.trigger_look_around()
+			get_viewport().set_input_as_handled()
+			return
 		if event.keycode == KEY_ESCAPE:
 			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -187,6 +223,8 @@ func _physics_process(delta: float) -> void:
 		_update_character_animation(0.0, delta)
 		if _skate != null and _skate.is_skating():
 			_skate.apply_visual_pose(delta)
+		_update_visual_decouple(delta)
+		_update_character_lighting(delta)
 		_sync_performer_skate_clear(delta)
 		_update_camera_feel(delta)
 		return
@@ -206,6 +244,8 @@ func _physics_process(delta: float) -> void:
 	_update_character_animation(Vector2(velocity.x, velocity.z).length(), delta)
 	if _skate != null and _skate.is_skating():
 		_skate.apply_visual_pose(delta)
+	_update_visual_decouple(delta)
+	_update_character_lighting(delta)
 	_sync_performer_skate_clear(delta)
 	_update_camera_feel(delta)
 
@@ -298,8 +338,19 @@ func set_skate_camera_feel(speed: float, lean: float, doing_trick: bool) -> void
 		_tp_target_arm_len = _spring_target
 
 
+func is_photo_mode_active() -> bool:
+	return _photo_mode_override
+
+
+func is_skating_air() -> bool:
+	return _skate != null and _skate.is_airborne()
+
+
 func begin_trick_camera() -> void:
 	_trick_camera = true
+	if _trick_restore_timer != null and _trick_restore_timer.timeout.is_connected(_restore_first_person_after_trick):
+		_trick_restore_timer.timeout.disconnect(_restore_first_person_after_trick)
+	_trick_restore_timer = null
 	_fov_target = 52.0 if is_third_person else 78.0
 	if not is_third_person:
 		_trick_restore_first_person = true
@@ -316,7 +367,10 @@ func end_trick_camera() -> void:
 	_trick_camera = false
 	if _trick_restore_first_person:
 		_trick_restore_first_person = false
-		get_tree().create_timer(0.20).timeout.connect(_restore_first_person_after_trick, CONNECT_ONE_SHOT)
+		if _trick_restore_timer != null and _trick_restore_timer.timeout.is_connected(_restore_first_person_after_trick):
+			_trick_restore_timer.timeout.disconnect(_restore_first_person_after_trick)
+		_trick_restore_timer = get_tree().create_timer(0.42)
+		_trick_restore_timer.timeout.connect(_restore_first_person_after_trick, CONNECT_ONE_SHOT)
 
 
 func apply_land_shake() -> void:
@@ -324,9 +378,12 @@ func apply_land_shake() -> void:
 
 
 func _restore_first_person_after_trick() -> void:
-	if is_third_person or _photo_mode_override:
+	_trick_restore_timer = null
+	if _trick_camera or is_third_person or _photo_mode_override:
 		return
-	_tween_spring_length(0.0, 0.20)
+	if _skate != null and _skate.is_airborne():
+		return
+	_tween_spring_length(0.0, 0.22)
 	_spring_target = 0.0
 	_apply_head_shadow_mode(true)
 
@@ -436,10 +493,6 @@ func _update_look_damping(delta: float) -> void:
 			min_tp_pitch = deg_to_rad(-62.0)
 		var clamped_tp_pitch := clampf(_current_pitch, min_tp_pitch, deg_to_rad(45.0))
 		_tp_rig.rotation.x = clamped_tp_pitch
-		var pivot_y := third_person_pivot_height
-		if _skate != null and _skate.is_skating():
-			pivot_y = 0.74
-		_tp_rig.position.y = lerpf(_tp_rig.position.y, pivot_y, 1.0 - exp(-8.0 * delta))
 	if _spring_arm != null and (_view_tween == null or not _view_tween.is_valid()):
 		_spring_arm.spring_length = lerpf(_spring_arm.spring_length, _spring_target, 1.0 - exp(-10.0 * delta))
 	if _tp_spring_arm != null:
@@ -672,10 +725,13 @@ func _setup_third_person_rig() -> void:
 		_tp_spring_arm = SpringArm3D.new()
 		_tp_spring_arm.name = "SpringArm3D"
 		_tp_rig.add_child(_tp_spring_arm)
+	var tp_shape := SphereShape3D.new()
+	tp_shape.radius = 0.22
+	_tp_spring_arm.shape = tp_shape
 	_tp_spring_arm.position = Vector3(_skate_shoulder_offset(), 0.0, 0.0)
 	_tp_spring_arm.spring_length = third_person_arm_length
 	_tp_spring_arm.collision_mask = 1
-	_tp_spring_arm.margin = 0.22
+	_tp_spring_arm.margin = 0.28
 	_tp_spring_arm.add_excluded_object(get_rid())
 	_tp_target_arm_len = third_person_arm_length
 
@@ -689,25 +745,137 @@ func _setup_third_person_rig() -> void:
 	_tp_camera.current = false
 
 
-func _character_glb_exists() -> bool:
-	if ResourceLoader.exists(character_glb_path):
+func _resource_or_file_exists(res_path: String) -> bool:
+	if ResourceLoader.exists(res_path):
 		return true
-	var abs_p := ProjectSettings.globalize_path(character_glb_path)
-	return FileAccess.file_exists(abs_p)
+	return FileAccess.file_exists(ProjectSettings.globalize_path(res_path))
+
+
+func _character_glb_exists() -> bool:
+	return _resource_or_file_exists(character_glb_path)
+
+
+func _ensure_visual_decouple_root() -> void:
+	if _visual_decouple_root == null or not is_instance_valid(_visual_decouple_root):
+		_visual_decouple_root = get_node_or_null("VisualDecoupleRoot") as Node3D
+	if _visual_decouple_root == null:
+		_visual_decouple_root = Node3D.new()
+		_visual_decouple_root.name = "VisualDecoupleRoot"
+		add_child(_visual_decouple_root)
+	if _character_root == null or not is_instance_valid(_character_root):
+		_character_root = find_child("CharacterRoot", true, false) as Node3D
+	if _character_root != null and _character_root.get_parent() != _visual_decouple_root:
+		_character_root.get_parent().remove_child(_character_root)
+		_visual_decouple_root.add_child(_character_root)
+	var mount := find_child("SkateboardMount", true, false) as Node3D
+	if mount != null and mount.get_parent() != _visual_decouple_root:
+		mount.get_parent().remove_child(mount)
+		_visual_decouple_root.add_child(mount)
+
+
+func _update_visual_decouple(delta: float) -> void:
+	if _visual_decouple_root == null:
+		return
+	if not _visual_world_y_init:
+		_visual_world_y = global_position.y
+		_visual_world_y_init = true
+	if _photo_mode_override:
+		return
+
+	if seat_weight > 0.005 or _is_bench_seated():
+		_visual_decouple_root.transform = Transform3D.IDENTITY
+		_visual_roll = 0.0
+		_visual_slope_lift = 0.0
+		_visual_slope_pitch = 0.0
+		_visual_world_y = global_position.y
+		return
+
+	if _skate == null or not _skate.is_skating():
+		_visual_roll = lerpf(_visual_roll, 0.0, 1.0 - exp(-14.0 * delta))
+		_visual_slope_lift = lerpf(_visual_slope_lift, 0.0, 1.0 - exp(-14.0 * delta))
+		_visual_slope_pitch = lerpf(_visual_slope_pitch, 0.0, 1.0 - exp(-14.0 * delta))
+		_visual_decouple_root.position = _visual_decouple_root.position.lerp(Vector3.ZERO, 1.0 - exp(-14.0 * delta))
+		_visual_decouple_root.quaternion = _visual_decouple_root.quaternion.slerp(Quaternion.IDENTITY, 1.0 - exp(-14.0 * delta))
+		_visual_world_y = global_position.y
+		return
+
+	var air := _skate.is_airborne()
+	var y_rate := 28.0 if air else 20.0
+	_visual_world_y = lerpf(_visual_world_y, global_position.y, 1.0 - exp(-y_rate * delta))
+
+	var board_local_yaw := wrapf(_skate.heading_yaw + _skate.get_brake_yaw_visual() - rotation.y, -PI, PI)
+	var target_slope_pitch := 0.0
+	var target_slope_lift := 0.0
+	if not air and _skate.sub_state != SkateStateModule.SubState.SKATE_GRIND and is_on_floor():
+		var space := get_world_3d().direct_space_state if get_world_3d() != null else null
+		if space != null:
+			var total_yaw := _skate.heading_yaw + _skate.get_brake_yaw_visual()
+			var fwd_w := Vector3(-sin(total_yaw), 0.0, -cos(total_yaw)).normalized()
+			var excl := [get_rid()]
+			var nose_xy := global_position + fwd_w * 0.40
+			var tail_xy := global_position - fwd_w * 0.40
+			var q_n := PhysicsRayQueryParameters3D.create(Vector3(nose_xy.x, global_position.y + 0.55, nose_xy.z), Vector3(nose_xy.x, global_position.y - 0.85, nose_xy.z), 1, excl)
+			var q_t := PhysicsRayQueryParameters3D.create(Vector3(tail_xy.x, global_position.y + 0.55, tail_xy.z), Vector3(tail_xy.x, global_position.y - 0.85, tail_xy.z), 1, excl)
+			q_n.collide_with_areas = false
+			q_t.collide_with_areas = false
+			var h_n := space.intersect_ray(q_n)
+			var h_t := space.intersect_ray(q_t)
+			if not h_n.is_empty() and not h_t.is_empty():
+				var ny: float = (h_n["position"] as Vector3).y
+				var ty: float = (h_t["position"] as Vector3).y
+				target_slope_pitch = clampf(atan2(ny - ty, 0.80), deg_to_rad(-26.0), deg_to_rad(26.0))
+				target_slope_lift = clampf((ny + ty) * 0.5 - global_position.y, 0.0, 0.14)
+
+	var s_w := 1.0 - exp(-16.0 * delta)
+	_visual_slope_pitch = lerpf(_visual_slope_pitch, target_slope_pitch, s_w)
+	_visual_slope_lift = lerpf(_visual_slope_lift, target_slope_lift, s_w)
+	var y_off := clampf(_visual_world_y - global_position.y, -0.18, 0.18) + _visual_slope_lift
+	_visual_decouple_root.position = Vector3(0.0, y_off, 0.0)
+
+	var local_up := (global_basis.inverse() * _skate.ground_normal).normalized()
+	if local_up.y < 0.65:
+		local_up = local_up.lerp(Vector3.UP, 0.65).normalized()
+	var board_fwd := Vector3(-sin(board_local_yaw), 0.0, -cos(board_local_yaw))
+	var right := board_fwd.cross(local_up)
+	if right.length_squared() < 0.0001:
+		right = Vector3(cos(board_local_yaw), 0.0, -sin(board_local_yaw))
+	else:
+		right = right.normalized()
+	var pitched_fwd := (board_fwd * cos(_visual_slope_pitch) + Vector3.UP * sin(_visual_slope_pitch)).normalized()
+	var aligned_up := right.cross(pitched_fwd)
+	if aligned_up.length_squared() < 0.0001:
+		aligned_up = local_up
+	else:
+		aligned_up = aligned_up.normalized()
+	right = pitched_fwd.cross(aligned_up).normalized()
+	var chassis_basis := Basis(right, aligned_up, -pitched_fwd)
+
+	var target_roll := 0.0 if (_skate.sub_state == SkateStateModule.SubState.SKATE_GRIND or _skate.mode == SkateStateModule.Mode.DISMOUNTING) else (-_skate.lean_ratio * 0.16)
+	_visual_roll = lerpf(_visual_roll, target_roll, 1.0 - exp(-11.0 * delta))
+	var target_q := (chassis_basis * Basis(Vector3.BACK, _visual_roll)).get_rotation_quaternion()
+	_visual_decouple_root.quaternion = _visual_decouple_root.quaternion.slerp(target_q, 1.0 - exp(-18.0 * delta))
 
 
 func _load_character_visual() -> void:
+	_ensure_visual_decouple_root()
 	if _character_root == null:
 		_character_root = Node3D.new()
 		_character_root.name = "CharacterRoot"
-		add_child(_character_root)
+		_visual_decouple_root.add_child(_character_root)
 
 	motion = null
+	lolita_motion = null
+	_skate_cloth = null
 	for child in _character_root.get_children():
 		_character_root.remove_child(child)
 		child.queue_free()
-	if character_glb_path == DEFAULT_CHARACTER_GLB and not ResourceLoader.exists(DEFAULT_CHARACTER_GLB):
-		character_glb_path = ORIGINAL_GLB
+	if character_glb_path == DEFAULT_CHARACTER_GLB and _resource_or_file_exists(TRIPO_BRIDGE_LOLITA_GLB):
+		character_glb_path = TRIPO_BRIDGE_LOLITA_GLB
+	elif character_glb_path == DEFAULT_CHARACTER_GLB and not _character_glb_exists():
+		character_glb_path = LEGACY_PERFORMER_GLB
+		if not ResourceLoader.exists(character_glb_path):
+			character_glb_path = ORIGINAL_GLB
+	_is_legacy_performer = character_glb_path.ends_with("winter_performer.glb") or character_glb_path.ends_with("winter_walker.glb")
 	_character_model = null
 	_anim_player = null
 	_idle_anim_name = ""
@@ -731,9 +899,12 @@ func _load_character_visual() -> void:
 		_character_model = loaded_node
 		_character_root.add_child(_character_model)
 		_normalize_character_model(_character_model, character_target_height)
-		_apply_performer_skate_shader(_character_model)
-		_skate_cloth = SkateClothScript.new()
-		_skate_cloth.setup(_character_model)
+		if _is_legacy_performer:
+			_apply_performer_skate_shader(_character_model)
+			_skate_cloth = SkateClothScript.new()
+			_skate_cloth.setup(_character_model)
+		else:
+			_prepare_lolita_materials(_character_model)
 		_find_and_configure_animations(_character_model)
 		_collect_head_meshes()
 		_update_character_visibility()
@@ -802,8 +973,136 @@ func _apply_performer_skate_shader(model: Node3D) -> void:
 			stack.append(child)
 
 
+func _ensure_character_front_light() -> void:
+	if _char_fill_light != null and is_instance_valid(_char_fill_light):
+		return
+	_char_fill_light = get_node_or_null("LolitaFrontFill") as DirectionalLight3D
+	if _char_fill_light == null:
+		_char_fill_light = DirectionalLight3D.new()
+		_char_fill_light.name = "LolitaFrontFill"
+		add_child(_char_fill_light)
+	_char_fill_light.light_cull_mask = 2
+	_char_fill_light.shadow_enabled = false
+	_char_fill_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
+	_char_fill_light.light_energy = 0.26
+	_char_fill_light.light_color = Color(1.0, 0.96, 0.93)
+
+
+func _update_character_lighting(delta: float) -> void:
+	if _char_fill_light == null or not is_instance_valid(_char_fill_light):
+		return
+	if _atmosphere_ctrl == null or not is_instance_valid(_atmosphere_ctrl):
+		_atmosphere_ctrl = get_tree().get_first_node_in_group("atmosphere_controller") as AtmosphereController
+
+	var face_fwd := -global_basis.z
+	if _character_root != null and is_instance_valid(_character_root):
+		face_fwd = -_character_root.global_basis.z
+		if _skate != null and _skate.is_skating() and _visual_decouple_root != null:
+			face_fwd = face_fwd.lerp(-_visual_decouple_root.global_basis.z, 0.60)
+	face_fwd.y = 0.0
+	if face_fwd.length_squared() < 0.0001:
+		face_fwd = Vector3(0.0, 0.0, -1.0)
+	else:
+		face_fwd = face_fwd.normalized()
+
+	var light_travel := (-face_fwd + Vector3(0.0, -0.24, 0.0)).normalized()
+	_char_fill_light.look_at(_char_fill_light.global_position + light_travel, Vector3.UP)
+
+	var night_f := 0.0
+	var preset_idx := 0
+	if _atmosphere_ctrl != null:
+		night_f = _atmosphere_ctrl.get_night_factor()
+		preset_idx = _atmosphere_ctrl.current_preset_index
+	var target_col := Color(1.0, 0.96, 0.93)
+	var target_e := 0.26
+	if preset_idx == 1 or (night_f > 0.05 and night_f < 0.65):
+		var b_w := clampf(night_f / 0.34, 0.0, 1.0)
+		target_col = Color(1.0, 0.96, 0.93).lerp(Color(0.88, 0.92, 1.0), b_w)
+		target_e = lerpf(0.26, 0.22, b_w)
+	elif night_f >= 0.65:
+		var n_w := clampf((night_f - 0.65) / 0.35, 0.0, 1.0)
+		target_col = Color(0.88, 0.92, 1.0).lerp(Color(1.0, 0.88, 0.74), n_w)
+		target_e = lerpf(0.22, 0.32, n_w)
+	var w := 1.0 - exp(-8.0 * maxf(delta, 0.005))
+	_char_fill_light.light_color = _char_fill_light.light_color.lerp(target_col, w)
+	_char_fill_light.light_energy = lerpf(_char_fill_light.light_energy, target_e, w)
+	_update_lolita_seat_shader()
+
+
+func _update_lolita_seat_shader() -> void:
+	if _lolita_shader_mats.is_empty():
+		return
+	var w := clampf(seat_weight, 0.0, 1.0)
+	var seat_origin := Vector3(_seat_anchor.x, _seat_anchor.y + _seat_height, _seat_anchor.z)
+	var seat_fwd := -(Basis(Vector3.UP, _seat_facing_yaw).z)
+	seat_fwd.y = 0.0
+	seat_fwd = seat_fwd.normalized() if seat_fwd.length_squared() > 0.0001 else Vector3(0.0, 0.0, -1.0)
+	for sm in _lolita_shader_mats:
+		if sm == null:
+			continue
+		sm.set_shader_parameter("sit_plane_weight", w)
+		if w > 0.001:
+			sm.set_shader_parameter("sit_seat_origin", seat_origin)
+			sm.set_shader_parameter("sit_seat_fwd", seat_fwd)
+			sm.set_shader_parameter("sit_plank_front", 0.19)
+
+
+func _prepare_lolita_materials(model: Node3D) -> void:
+	if model == null:
+		return
+	_lolita_shader_mats.clear()
+	var char_shader: Shader = null
+	if ResourceLoader.exists(LOLITA_CHARACTER_SHADER_PATH):
+		char_shader = load(LOLITA_CHARACTER_SHADER_PATH) as Shader
+	var stack: Array[Node] = [model]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			mi.extra_cull_margin = 1.25
+			if mi.mesh != null:
+				for s in mi.mesh.get_surface_count():
+					var mat := mi.get_active_material(s)
+					if mat is ShaderMaterial:
+						_lolita_shader_mats.append(mat as ShaderMaterial)
+						continue
+					if mat is BaseMaterial3D and char_shader != null:
+						var bm := mat as BaseMaterial3D
+						var sm := ShaderMaterial.new()
+						sm.shader = char_shader
+						sm.set_shader_parameter("albedo_color", bm.albedo_color)
+						sm.set_shader_parameter("roughness_val", maxf(bm.roughness, 0.72))
+						sm.set_shader_parameter("metallic_val", bm.metallic)
+						sm.set_shader_parameter("normal_scale", bm.normal_scale if bm.normal_enabled else 0.0)
+						sm.set_shader_parameter("has_albedo_tex", bm.albedo_texture != null)
+						if bm.albedo_texture != null:
+							sm.set_shader_parameter("albedo_texture", bm.albedo_texture)
+						sm.set_shader_parameter("has_normal_tex", bm.normal_texture != null and bm.normal_enabled)
+						if bm.normal_texture != null:
+							sm.set_shader_parameter("normal_texture", bm.normal_texture)
+						sm.set_shader_parameter("has_roughness_tex", bm.roughness_texture != null)
+						if bm.roughness_texture != null:
+							sm.set_shader_parameter("roughness_texture", bm.roughness_texture)
+						sm.set_shader_parameter("roughness_channel", int(bm.roughness_texture_channel) if int(bm.roughness_texture_channel) < 4 else 0)
+						sm.set_shader_parameter("has_metallic_tex", bm.metallic_texture != null)
+						if bm.metallic_texture != null:
+							sm.set_shader_parameter("metallic_texture", bm.metallic_texture)
+						sm.set_shader_parameter("metallic_channel", int(bm.metallic_texture_channel) if int(bm.metallic_texture_channel) < 4 else 0)
+						mi.set_surface_override_material(s, sm)
+						_lolita_shader_mats.append(sm)
+					elif mat is StandardMaterial3D:
+						var std := (mat as StandardMaterial3D).duplicate() as StandardMaterial3D
+						std.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+						std.metallic_specular = 0.28
+						std.roughness = maxf(std.roughness, 0.72)
+						mi.set_surface_override_material(s, std)
+		for child in n.get_children():
+			stack.append(child)
+
+
 func _sync_performer_skate_clear(delta: float) -> void:
-	if _character_model == null:
+	if _character_model == null or not _is_legacy_performer:
 		return
 	var target := 1.0 if _skate != null and _skate.is_skating() else 0.0
 	if _character_model.has_meta("debug_lock_clear"):
@@ -994,9 +1293,24 @@ func _find_and_configure_animations(root_node: Node) -> void:
 		skel.add_child(motion)
 		motion.setup(self, _anim_player)
 		return
+	if skel and _skeleton_has_hips(skel):
+		lolita_motion = LolitaMotionScript.new()
+		skel.add_child(lolita_motion)
+		lolita_motion.setup(self, _anim_player)
+		return
 	if not _idle_anim_name.is_empty():
 		_anim_player.play(_idle_anim_name)
 		_current_anim = _idle_anim_name
+
+
+func _skeleton_has_hips(skel: Skeleton3D) -> bool:
+	if skel == null:
+		return false
+	for i in skel.get_bone_count():
+		var low := skel.get_bone_name(i).to_lower().replace("mixamorig:", "").replace("mixamorig_", "")
+		if low == "hips":
+			return true
+	return false
 
 
 func _build_placeholder_winter_walker() -> Node3D:
@@ -1101,9 +1415,23 @@ func set_seat(spot: Dictionary, duration: float) -> void:
 	if _seat_tween and _seat_tween.is_valid():
 		_seat_tween.kill()
 	if not spot.is_empty():
-		_seat_anchor = spot.position + Vector3(.13, 0, 0)
+		if _skate != null and _skate.is_skating():
+			_skate.dismount(true)
+		_seat_anchor = spot.get("position", Vector3.ZERO)
+		_seat_facing_yaw = float(spot.get("facing_yaw", 0.34))
+		_seat_height = float(spot.get("seat_height", 0.6575))
+		_seat_cam_orbit = spot.get("camera_orbit_local", Vector3(-1.82, 0.34, 1.32))
 		seat_orbit = 0.0
 		seat_pitch = 0.0
+		if lolita_motion != null:
+			lolita_motion.set_seat_collider(true, _seat_anchor.y + _seat_height)
+			if duration >= 0.01:
+				lolita_motion.trigger_sit_enter()
+	else:
+		if lolita_motion != null:
+			lolita_motion.set_seat_collider(false, 0.0)
+			if seat_weight > 0.1:
+				lolita_motion.trigger_sit_exit()
 	var target := 0.0 if spot.is_empty() else 1.0
 	if duration < .01:
 		seat_weight = target
@@ -1113,16 +1441,22 @@ func set_seat(spot: Dictionary, duration: float) -> void:
 
 
 func _stage_seat() -> void:
-	_character_root.position = Vector3.ZERO.lerp(to_local(_seat_anchor), seat_weight)
-	_character_root.rotation.y = lerp_angle(_character_local_yaw, .34 - rotation.y, seat_weight)
-	# Orbit inside the corridor so the handrail never comes between the lens and actor.
-	var orbit := Vector3(-1.90, .26 - seat_pitch, 1.45).rotated(Vector3.UP, seat_orbit * .56)
-	var focus := _seat_anchor + Vector3(0, 1.02, 0)
-	var frame := Transform3D(Basis.IDENTITY, focus + orbit).looking_at(focus)
+	var seat_world := _seat_anchor + Vector3(0.0, _seat_height - 0.6575 + 0.038, 0.0)
+	_character_root.position = Vector3.ZERO.lerp(to_local(seat_world), seat_weight)
+	_character_root.rotation.y = lerp_angle(_character_local_yaw, _seat_facing_yaw - rotation.y, seat_weight)
+	var orbit_world := Basis(Vector3.UP, _seat_facing_yaw + seat_orbit * 0.50) * _seat_cam_orbit
+	orbit_world.y -= seat_pitch * 0.65
+	var focus := seat_world + Vector3(0.0, _seat_height + 0.36, 0.0)
+	var frame := Transform3D(Basis.IDENTITY, focus + orbit_world).looking_at(focus)
 	_tp_rig.position = Vector3(0, third_person_pivot_height, 0).lerp(to_local(frame.origin), seat_weight)
 	_tp_rig.quaternion = Quaternion(Vector3.RIGHT, clampf(_current_pitch, -.73, .78)).slerp((global_basis.inverse() * frame.basis).get_rotation_quaternion(), seat_weight)
 	_tp_spring_arm.position.x = third_person_shoulder_offset * (1.0 - seat_weight)
 	_tp_spring_arm.spring_length = lerpf(_tp_target_arm_len, .01, seat_weight)
+	_update_lolita_seat_shader()
+
+
+func get_player_state() -> PlayerState:
+	return player_state
 
 
 func _update_character_animation(planar_speed: float, delta: float) -> void:
@@ -1140,6 +1474,45 @@ func _update_character_animation(planar_speed: float, delta: float) -> void:
 		_character_root.rotation.y = _character_local_yaw
 	if seat_weight > 0.001 or (_seat_tween != null and _seat_tween.is_valid()):
 		_stage_seat()
+
+	var next_state := PlayerState.WALK
+	if seat_weight > 0.01 or _is_bench_seated():
+		next_state = PlayerState.SIT
+	elif _skate != null and _skate.is_skating():
+		next_state = PlayerState.SKATE
+	if next_state != player_state:
+		player_state = next_state
+		player_state_changed.emit(int(player_state))
+
+	if lolita_motion:
+		var gait_speed := planar_speed
+		if player_state == PlayerState.SIT:
+			lolita_motion.set_motion_state("sit", {})
+			gait_speed = 0.0
+			_current_anim = "Sit_Idle"
+		elif player_state == PlayerState.SKATE and _skate != null:
+			var sk := _skate.get_pose_state()
+			lolita_motion.set_motion_state("skate", sk)
+			gait_speed = float(sk.get("speed", 0.0))
+			if bool(sk.get("air", false)):
+				_current_anim = "Skate_Air"
+			elif bool(sk.get("braking", false)):
+				_current_anim = "Skate_Brake"
+			elif bool(sk.get("pushing", false)):
+				_current_anim = "Skate_Push"
+			elif float(sk.get("speed_norm", 0.0)) > 0.72:
+				_current_anim = "Skate_Tuck"
+			elif gait_speed < 0.25:
+				_current_anim = "Skate_Stand"
+			elif absf(float(sk.get("carve", 0.0))) > 0.35:
+				_current_anim = "Skate_Lean_L" if float(sk.get("carve", 0.0)) < 0.0 else "Skate_Lean_R"
+			else:
+				_current_anim = "Skate_Idle"
+		else:
+			lolita_motion.set_motion_state("walk", {})
+			_current_anim = "Run" if planar_speed > (stroll_speed + brisk_speed) * 0.5 else ("Walk" if walking else "Idle")
+		lolita_motion.update_motion(delta, gait_speed, seat_weight)
+		return
 	if motion:
 		var gait_speed := planar_speed
 		if _skate != null and _skate.is_skating():
@@ -1191,7 +1564,7 @@ func _is_journal_open() -> bool:
 
 func _ensure_input_map() -> void:
 	_bind_key_action("toggle_view", KEY_V)
-	_bind_key_action("interact_skate", KEY_E)
+	_bind_key_action("interact_skate", KEY_R)
 	_bind_key_action("free_look", KEY_ALT)
 	_bind_key_action("skate_jump", KEY_SPACE)
 
@@ -1216,8 +1589,11 @@ func _setup_unified_camera() -> void:
 		_spring_arm = SpringArm3D.new()
 		_spring_arm.name = "SpringArm3D"
 		_head_pivot.add_child(_spring_arm)
+	var fp_shape := SphereShape3D.new()
+	fp_shape.radius = 0.22
+	_spring_arm.shape = fp_shape
 	_spring_arm.collision_mask = 1
-	_spring_arm.margin = 0.18
+	_spring_arm.margin = 0.28
 	_spring_arm.add_excluded_object(get_rid())
 	_spring_arm.spring_length = 0.0
 	_spring_target = 0.0
@@ -1299,14 +1675,14 @@ func _apply_character_view_layers(first_person: bool) -> void:
 	# (shadows still cast) while the skateboard stays on layer 1.
 	if _character_model != null:
 		_set_mesh_layers(_character_model, 2)
+	if lolita_motion != null:
+		lolita_motion.set_first_person_hidden(first_person)
 	if _camera != null:
 		if first_person:
 			_camera.cull_mask = 0xFFFFF & ~2
 		else:
 			_camera.cull_mask = 0xFFFFF
-	var mount := get_node_or_null("SkateboardMount")
-	if mount == null and _character_root != null:
-		mount = _character_root.get_node_or_null("SkateboardMount")
+	var mount := find_child("SkateboardMount", true, false)
 	if mount != null:
 		_set_mesh_layers(mount, 1)
 
@@ -1337,7 +1713,7 @@ func _skate_arm_length() -> float:
 
 func _view_pivot_height() -> float:
 	if is_third_person and _skate != null and _skate.is_skating():
-		return 0.26
+		return 0.58
 	return eye_height
 
 
@@ -1374,10 +1750,26 @@ func _update_camera_feel(delta: float) -> void:
 		_spring_target = _skate_arm_length()
 		_tp_target_arm_len = _skate_arm_length()
 	_camera.fov = lerpf(_camera.fov, _fov_target, 1.0 - exp(-7.5 * delta))
-	if _land_shake > 0.0:
-		_land_shake = maxf(0.0, _land_shake - delta)
-		if _head_pivot != null:
-			_head_pivot.position.y = _view_pivot_height() + sin(_land_shake * 48.0) * 0.018
+	if not _smooth_cam_y_init:
+		_smooth_cam_y = global_position.y
+		_smooth_cam_y_init = true
+	var skating_now := _skate != null and _skate.is_skating()
+	if skating_now and not _photo_mode_override:
+		var cam_y_rate := 24.0 if _skate.is_airborne() else 16.0
+		_smooth_cam_y = lerpf(_smooth_cam_y, global_position.y, 1.0 - exp(-cam_y_rate * delta))
+	else:
+		_smooth_cam_y = global_position.y
+	var cam_y_off := clampf(_smooth_cam_y - global_position.y, -0.20, 0.20) if skating_now else 0.0
+
+	if _head_pivot != null:
+		var shake_y := 0.0
+		if _land_shake > 0.0:
+			_land_shake = maxf(0.0, _land_shake - delta)
+			shake_y = sin(_land_shake * 48.0) * 0.018
+		_head_pivot.position.y = _view_pivot_height() + cam_y_off + shake_y
+	if _tp_rig != null and seat_weight < 0.01 and not _photo_mode_override:
+		var tp_base_y := 0.74 if skating_now else third_person_pivot_height
+		_tp_rig.position.y = lerpf(_tp_rig.position.y, tp_base_y + cam_y_off, 1.0 - exp(-10.0 * delta))
 	_apply_view_camera_offset(delta)
 
 

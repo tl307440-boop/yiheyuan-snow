@@ -27,7 +27,7 @@ const CYCLE_END_HOURS := 19.6833   # 19:41 雪夜亮灯
 @export var sit_glide_duration: float = 0.90
 @export var stand_glide_duration: float = 0.72
 @export var dusk_to_night_cycle_sec: float = 299.0
-@export var max_yaw_offset_deg: float = 75.0
+@export var max_yaw_offset_deg: float = 120.0
 @export var min_pitch_deg: float = -20.0
 @export var max_pitch_deg: float = 35.0
 @export var mouse_sensitivity: float = 0.0020
@@ -121,12 +121,16 @@ func get_sit_cycle_progress() -> float:
 
 
 func sit_at_nearest_bench(instant: bool = false) -> bool:
+	if _walker != null and _walker.is_skating_air():
+		return false
 	if _seated or _transitioning or _walker == null or _head_pivot == null:
 		return false
 	if _is_photo_mode_active():
 		return false
 
 	_update_proximity()
+	if _walker != null and _walker.is_skating_air():
+		return false
 	if not _near_bench or _nearest_spot.is_empty():
 		return false
 
@@ -135,6 +139,8 @@ func sit_at_nearest_bench(instant: bool = false) -> bool:
 
 
 func sit_at_spot_index(index: int, instant: bool = false) -> bool:
+	if _walker != null and _walker.is_skating_air():
+		return false
 	if _seated or _transitioning or _walker == null or _head_pivot == null:
 		return false
 	var spots := get_bench_spots()
@@ -154,6 +160,8 @@ func stand_up(instant: bool = false) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	# Never interfere while Photo Mode owns the camera & controls (WASD / E / Esc)
 	if _is_photo_mode_active():
+		return
+	if not _seated and _walker != null and _walker.is_skating_air():
 		return
 
 	if event is InputEventKey and event.pressed and not event.echo:
@@ -205,11 +213,13 @@ func _process(delta: float) -> void:
 		return
 
 	if not _seated and not _transitioning:
-		if _is_photo_mode_active():
+		if _is_photo_mode_active() or (_walker != null and _walker.is_skating_air()):
+			_near_bench = false
 			_set_prompt(false, "")
 		else:
 			_update_proximity()
-			_set_prompt(_near_bench, PROMPT_SIT if _near_bench else "")
+			var p_text := String(_nearest_spot.get("prompt", PROMPT_SIT)) if _near_bench else ""
+			_set_prompt(_near_bench, p_text)
 		return
 
 	if _seated:
@@ -260,13 +270,12 @@ func _start_sit_down(spot: Dictionary, instant: bool) -> void:
 	_stand_return_yaw = cur_euler.y
 	_stand_return_pitch = cur_euler.x
 
-	# Compute seated eye position (y ≈ 1.22m regardless of whether spot.position.y is floor 0.0 or bench 0.48)
-	var spot_pos: Vector3 = spot.get("position", Vector3(1.85, 0.0, -30.0))
-	var eye_y := seated_eye_height
+	# Compute seated eye position from SeatAnchor height (0.6575 + 0.58 ≈ 1.24m)
+	var spot_pos: Vector3 = spot.get("position", Vector3(1.86, 0.0, -30.0))
+	var seat_h: float = float(spot.get("seat_height", 0.6575))
+	var eye_y := spot_pos.y + seat_h + 0.58
 	if spot_pos.y >= 0.85:
 		eye_y = spot_pos.y
-	elif spot_pos.y < 0.25:
-		eye_y = spot_pos.y + seated_eye_height
 	_sit_anchor_eye = Vector3(spot_pos.x, eye_y, spot_pos.z)
 
 	var look_target: Vector3 = spot.get("look_target", Vector3(185.0, 16.0, -320.0))
@@ -420,37 +429,65 @@ func _update_proximity() -> void:
 
 func _refresh_bench_spots() -> void:
 	_bench_spots.clear()
-	if _long_corridor != null and _long_corridor.has_method("get_bench_spots"):
+	if is_inside_tree():
+		for node in get_tree().get_nodes_in_group("seat_anchors"):
+			if node != null and node.has_method("to_spot_dict"):
+				var item: Variant = node.call("to_spot_dict")
+				if item is Dictionary and item.has("position"):
+					_bench_spots.append(item as Dictionary)
+
+	if _bench_spots.is_empty() and _long_corridor != null and _long_corridor.has_method("get_bench_spots"):
 		var raw: Variant = _long_corridor.call("get_bench_spots")
 		if raw is Array:
 			for item in raw:
 				if item is Dictionary and item.has("position"):
-					var pos: Vector3 = item["position"]
-					var look: Vector3 = item.get("look_target", Vector3(185.0, 16.0, -320.0))
-					var lbl: String = String(item.get("label", "长廊美人靠"))
 					_bench_spots.append({
-						"position": pos,
-						"look_target": look,
-						"label": lbl,
+						"id": String(item.get("id", "bench")),
+						"position": item["position"],
+						"facing_yaw": float(item.get("facing_yaw", 0.34)),
+						"seat_height": float(item.get("seat_height", 0.6575)),
+						"look_target": item.get("look_target", Vector3(185.0, 16.0, -320.0)),
+						"camera_orbit_local": item.get("camera_orbit_local", Vector3(-1.82, 0.34, 1.32)),
+						"label": String(item.get("label", "长廊美人靠")),
+						"prompt": String(item.get("prompt", PROMPT_SIT)),
+						"is_pavilion": bool(item.get("is_pavilion", false)),
 					})
 
 	# Graceful fallback lakeside benches centered inside real 美人靠 bays along +X corridor
 	if _bench_spots.is_empty():
 		_bench_spots = [
 			{
-				"position": Vector3(1.68, 0.0, -14.0),
+				"id": "corridor_front",
+				"position": Vector3(1.86, 0.0, -14.0),
+				"facing_yaw": 0.34,
+				"seat_height": 0.6575,
 				"look_target": Vector3(185.0, 16.0, -320.0),
+				"camera_orbit_local": Vector3(-1.82, 0.34, 1.32),
 				"label": "长廊东段 · 美人靠",
+				"prompt": PROMPT_SIT,
+				"is_pavilion": false,
 			},
 			{
-				"position": Vector3(1.68, 0.0, -34.0),
+				"id": "corridor_willow",
+				"position": Vector3(1.86, 0.0, -34.0),
+				"facing_yaw": 0.34,
+				"seat_height": 0.6575,
 				"look_target": Vector3(185.0, 16.0, -320.0),
+				"camera_orbit_local": Vector3(-1.82, 0.34, 1.32),
 				"label": "长廊中段 · 赏柳美人靠",
+				"prompt": PROMPT_SIT,
+				"is_pavilion": false,
 			},
 			{
-				"position": Vector3(1.68, 0.0, -46.0),
+				"id": "corridor_lakeside",
+				"position": Vector3(1.86, 0.0, -46.0),
+				"facing_yaw": 0.34,
+				"seat_height": 0.6575,
 				"look_target": Vector3(185.0, 16.0, -320.0),
+				"camera_orbit_local": Vector3(-1.82, 0.34, 1.32),
 				"label": "长廊临湖 · 望阁美人靠",
+				"prompt": PROMPT_SIT,
+				"is_pavilion": false,
 			},
 		]
 

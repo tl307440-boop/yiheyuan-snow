@@ -61,14 +61,14 @@ uniform float night_reflection_strength : hint_range(0.0, 2.0) = 0.74;
 varying vec3 v_world_pos;
 
 float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
+	vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+	p3 += dot(p3, p3.yzx + 33.33);
+	return fract((p3.x + p3.y) * p3.z);
 }
 
 float noise2(vec2 p) {
 	vec2 i = floor(p);
-	vec2 f = fract(p);
+	vec2 f = p - i;
 	vec2 u = f * f * (3.0 - 2.0 * f);
 	float a = hash21(i);
 	float b = hash21(i + vec2(1.0, 0.0));

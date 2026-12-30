@@ -74,6 +74,8 @@ func _run() -> void:
 		await _save("01_b2_1625_hill_panorama")
 	elif _mode == "b2_v2":
 		pass
+	elif _mode == "b3":
+		pass
 	else:
 		await _save("01_upgrade_1625_hill_panorama")
 
@@ -106,6 +108,11 @@ func _run() -> void:
 	elif _mode == "b2_v2":
 		await _run_b2_v2_shots(atmo)
 		print("ASSET_UPGRADE_B2_V2_DONE")
+		quit(0)
+		return
+	elif _mode == "b3":
+		await _run_b3_shots(atmo)
+		print("ASSET_UPGRADE_B3_DONE")
 		quit(0)
 		return
 	else:
@@ -220,6 +227,44 @@ func _sample_perf(warmup: int, frames: int) -> Dictionary:
 		"draw_calls": dc_acc / maxi(frames, 1),
 		"prims": pr_acc / maxi(frames, 1),
 	}
+
+
+func _run_b3_shots(atmo: Node) -> void:
+	# Shot 01: Paifang + ImperialStreetLamps flanking Promenade -> BridgeApproach (16:25 dusk)
+	if atmo != null and atmo.has_method("set_preset"):
+		atmo.call("set_preset", 0, true)
+	_aim_cam(Vector3(14.5, 4.2, -9.5), Vector3(6.25, 3.1, 4.2), 50.0)
+	await _save("01_b3_1625_paifang_lamps")
+
+	# Shot 02: Same Paifang + street lamps at 19:41 snowy night
+	if atmo != null and atmo.has_method("set_preset"):
+		atmo.call("set_preset", 2, true)
+	_aim_cam(Vector3(14.5, 4.2, -9.5), Vector3(6.25, 3.1, 4.2), 50.0)
+	await _save("02_b3_1941_paifang_lamps_night")
+
+	# Shot 03: BronzeOx gazing across Kunming Lake toward Seventeen-Arch Bridge (16:25)
+	if atmo != null and atmo.has_method("set_preset"):
+		atmo.call("set_preset", 0, true)
+	_aim_cam(Vector3(14.5, 2.2, -60.5), Vector3(10.65, 1.35, -64.0), 48.0)
+	await _save("03_b3_bronze_ox_closeup")
+
+	# Shot 04: BronzeOx framing Seventeen-Arch Bridge in background (19:41)
+	if atmo != null and atmo.has_method("set_preset"):
+		atmo.call("set_preset", 2, true)
+	_aim_cam(Vector3(7.1, 2.25, -60.6), Vector3(15.2, 1.55, -70.0), 50.0)
+	await _save("04_b3_bronze_ox_bridge_night")
+
+	# Shot 05: Verify BoatRideController moored -> cruise state live
+	var pier := _main_scene.get_node_or_null("MarbleBoatPier")
+	var ride := pier.find_child("BoatRideController", true, false) if pier != null else null
+	var boat := pier.find_child("QingyanfangMarbleBoat", true, false) as Node3D if pier != null else null
+	if ride != null and boat != null:
+		var p_dock := boat.global_position
+		ride.call("set_cruising", true)
+		await _step_frames(18)
+		var p_cruise := boat.global_position
+		print("BOAT_CRUISE_OK moved_m=%.2f cruising=%s" % [p_dock.distance_to(p_cruise), str(ride.call("is_cruising"))])
+		ride.call("set_cruising", false)
 
 
 func _run_b2_v2_shots(atmo: Node) -> void:

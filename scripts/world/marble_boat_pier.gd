@@ -12,6 +12,7 @@ const GLB_MARBLE_BOAT_META := "res://TripoModels/MarbleBoat/marble_boat_meta.jso
 const GLB_MARBLE_BOAT_FALLBACK := "res://assets/models/landmarks/marble_boat.glb"
 const SCENE_BALUSTRADE := "res://scenes/modular/balustrade_segment.tscn"
 const SCENE_LAMP_STAND := "res://scenes/props/landmark_lamp_stand.tscn"
+const BoatRideScript := preload("res://scripts/world/boat_ride_controller.gd")
 const SHADER_SNOW := "res://assets/shaders/snow_accumulate.gdshader"
 
 const SNOW_DIFF_PATH := "res://assets/textures/pbr/snow/snow_diff.jpg"
@@ -553,6 +554,15 @@ func _mount_marble_boat_and_ice_ring() -> void:
 
 	# Subtle ice-crack frost collar hugging the moored hull at lake level (y = -1.185)
 	_build_waterline_ice_crack_ring(boat_root)
+
+	# Interactive moored rocking + [B] scenic Kunming Lake cruise controller
+	var ride := Node.new()
+	ride.name = "BoatRideController"
+	ride.set_script(BoatRideScript)
+	boat_root.add_child(ride)
+	var steps_node := _gen_root.get_node_or_null("PierBoatBoardingSteps") as Node3D
+	if ride.has_method("setup"):
+		ride.call("setup", boat_root, steps_node)
 
 
 func _load_glb_disk_first(res_path: String) -> Node3D:

@@ -136,8 +136,8 @@ void vertex() {
 	float drift_fine = fbm2(wind_uv * 3.6 + drift_warp * 0.42);
 	float drift_field = drift_macro * 0.74 + drift_fine * 0.26;
 	float open_channel = fbm2(wp * 0.012 + vec2(7.1, 2.9));
-	float wind_streak = fbm2(vec2(dot(wp, wind_dir) * 0.16, dot(wp, wind_perp) * 1.10) * 0.7 + vec2(3.1, 8.4));
-	float drift_signal = drift_field * 0.78 + wind_streak * 0.22 - (open_channel - 0.46) * 0.36;
+	float wind_streak = fbm2(vec2(dot(wp, wind_dir) * 0.38, dot(wp, wind_perp) * 0.82) * 0.7 + vec2(3.1, 8.4));
+	float drift_signal = drift_field * 0.84 + wind_streak * 0.16 - (open_channel - 0.46) * 0.36;
 	float snow_thresh = mix(0.84, 0.24, snow_coverage);
 	float snow_mask = smoothstep(snow_thresh - snow_softness, snow_thresh + snow_softness, drift_signal);
 	snow_mask = smoothstep(0.10, 0.78, snow_mask);
@@ -151,7 +151,8 @@ void vertex() {
 	snow_mask = clamp(max(snow_mask, shore_band), 0.0, 1.0);
 	float mound = fbm2(wp * 0.38 + vec2(2.4, 7.1));
 	float ridge = fbm2(wp * 1.12 + vec2(8.6, 3.3));
-	float snow_h = snow_mask * (0.092 + mound * 0.178 + ridge * 0.062);
+	float disp_fade = 1.0 - smoothstep(48.0, 88.0, length(wp - play_hole_center));
+	float snow_h = snow_mask * (0.092 + mound * 0.178 + ridge * 0.062) * disp_fade;
 	if (snow_trail_active > 0.5 && snow_mask > 0.15) {
 		vec2 tr_uv = (wp - snow_trail_origin) / max(snow_trail_size, 1.0) + vec2(0.5);
 		float edge_x = smoothstep(0.02, 0.06, tr_uv.x) * smoothstep(0.98, 0.94, tr_uv.x);
@@ -236,8 +237,8 @@ void fragment() {
 
 	// Natural open glossy ice windows alternating with windswept snowdrifts
 	// Long wind-swept snow streaks stretched along the prevailing breeze
-	float wind_streak = fbm2(vec2(dot(wp, wind_dir) * 0.16, dot(wp, wind_perp) * 1.10) * 0.7 + vec2(3.1, 8.4));
-	float drift_signal = drift_field * 0.78 + wind_streak * 0.22 - (open_channel - 0.46) * 0.36;
+	float wind_streak = fbm2(vec2(dot(wp, wind_dir) * 0.38, dot(wp, wind_perp) * 0.82) * 0.7 + vec2(3.1, 8.4));
+	float drift_signal = drift_field * 0.84 + wind_streak * 0.16 - (open_channel - 0.46) * 0.36;
 
 	float snow_thresh = mix(0.84, 0.24, snow_coverage);
 	float snow_mask = smoothstep(snow_thresh - snow_softness, snow_thresh + snow_softness, drift_signal);
@@ -446,8 +447,8 @@ void fragment() {
 		float align_bridge = pow(max(dot(cam_fwd_xz, bridge_dir), 0.0), 10.0);
 		float bridge_band = exp(-(bridge_dist * bridge_dist) / (62.0 * 62.0)) * smoothstep(4.0, 14.0, bridge_dist);
 
-		// Horizontal water-ice specular ripple streaks sliced cleanly by dark fracture lines
-		float ripple_streaks = smoothstep(0.28, 0.82, fbm2(vec2(wp.x * 0.09, wp.y * 0.30) + warp_a * 1.6));
+		// Horizontal water-ice specular ripple streaks (zero diagonal warp so bridge reflections stay painterly!)
+		float ripple_streaks = smoothstep(0.24, 0.80, fbm2(vec2(wp.x * 0.045, wp.y * 0.38)));
 		float primary_lobe = (0.05 + 0.95 * align_shore) * corridor_band * range_falloff * in_front_of_shore;
 		float secondary_lobe = align_bridge * bridge_band * 0.55;
 		float shimmer_mask = glossy_ice * (0.22 + 0.78 * fresnel) * clamp(primary_lobe + secondary_lobe, 0.0, 1.0) * ripple_streaks;

@@ -1,0 +1,27 @@
+{
+  "asset": "MarbleBoat",
+  "raw_tris": 1814826,
+  "yaw_applied_deg": 90.0,
+  "final_tris": 19000,
+  "span_xyz_blender": [
+    8.616,
+    18.673,
+    10.981
+  ],
+  "span_xyz_godot": [
+    8.616,
+    10.981,
+    18.673
+  ],
+  "z_range_blender": [
+    -0.39,
+    10.591
+  ],
+  "textures": [
+    "MarbleBoat_basecolor:2048x2048",
+    "MarbleBoat_normal:2048x2048",
+    "MarbleBoat_rm:2048x2048"
+  ],
+  "bytes": 4633244,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\MarbleBoat.glb"
+}

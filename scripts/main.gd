@@ -42,6 +42,7 @@ func _cleanup_editor_bridge_previews() -> void:
 	var preview_prefixes := [
 		"LolitaPlayer", "Foxiangge", "SkyLantern", "PentatonicLantern", "LandmarkLampStand",
 		"WisdomSea", "HillsidePavilion", "ChevronGatePavilion", "XumizuoBastion", "TaihuCliff",
+		"PaiyunHall", "PaiyunSideHall", "RedWallModule", "KuoruPavilion", "MarbleBoat", "SeventeenArchBridge",
 	]
 	var protected_names := ["SkyLanternSpawner", "PentatonicTrack", "TourLightingManager"]
 	for child in get_children():

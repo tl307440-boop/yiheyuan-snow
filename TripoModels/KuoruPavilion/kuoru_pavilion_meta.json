@@ -1,0 +1,36 @@
+{
+  "asset": "KuoruPavilion",
+  "raw_tris": 1997396,
+  "eave1": {
+    "y": 4.208,
+    "half_x": 3.867,
+    "half_y": 4.091
+  },
+  "eave2": {
+    "y": 6.301,
+    "half_x": 2.912,
+    "half_y": 3.151
+  },
+  "final_tris": 14512,
+  "span_xyz_blender": [
+    10.636,
+    12.191,
+    11.065
+  ],
+  "span_xyz_godot": [
+    10.636,
+    11.065,
+    12.191
+  ],
+  "z_range_blender": [
+    -1.5,
+    9.565
+  ],
+  "textures": [
+    "KuoruPavilion_basecolor:2048x2048",
+    "KuoruPavilion_normal:2048x2048",
+    "KuoruPavilion_rm:2048x2048"
+  ],
+  "bytes": 3818360,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\KuoruPavilion.glb"
+}

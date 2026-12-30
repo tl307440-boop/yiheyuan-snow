@@ -1,0 +1,27 @@
+{
+  "asset": "RedWallModule",
+  "raw_tris": 250648,
+  "yaw_applied_deg": 90.0,
+  "final_tris": 5811,
+  "span_xyz_blender": [
+    12.053,
+    2.817,
+    9.471
+  ],
+  "span_xyz_godot": [
+    12.053,
+    9.471,
+    2.817
+  ],
+  "z_range_blender": [
+    -1.5,
+    7.971
+  ],
+  "textures": [
+    "RedWallModule_basecolor:1024x1024",
+    "RedWallModule_normal:1024x1024",
+    "RedWallModule_rm:1024x1024"
+  ],
+  "bytes": 1160696,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\RedWallModule.glb"
+}

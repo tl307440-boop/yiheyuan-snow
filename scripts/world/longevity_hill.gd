@@ -72,6 +72,7 @@ var _mat_wisdom_body_lit: Material
 # tier_name -> { "mats", "shader_washes", "std_washes", "lights", "range": Vector2(start, end) }
 var _lighting_tiers: Dictionary = {}
 var _current_night_level: float = 0.0
+var _tiered_override_active: bool = false
 
 
 func _ready() -> void:
@@ -100,7 +101,23 @@ func _ready() -> void:
 	set_night_lighting(_current_night_level)
 
 
+func set_tiered_illumination_override(active: bool, progress: float = 0.0) -> void:
+	_tiered_override_active = active
+	if active:
+		_apply_night_lighting_internal(progress)
+
+
+func get_current_night_level() -> float:
+	return _current_night_level
+
+
 func set_night_lighting(level: float) -> void:
+	if _tiered_override_active:
+		return
+	_apply_night_lighting_internal(level)
+
+
+func _apply_night_lighting_internal(level: float) -> void:
 	_current_night_level = clampf(level, 0.0, 1.0)
 
 	for tier_name in _lighting_tiers.keys():
@@ -149,6 +166,15 @@ func set_night_lighting(level: float) -> void:
 		_mat_spire_gold.emission_enabled = spire_t > 0.01
 		_mat_spire_gold.emission = Color(1.0, 0.82, 0.42)
 		_mat_spire_gold.emission_energy_multiplier = 2.0 * spire_t
+
+	# Hide Foxiangge eave-glow strips completely during daytime (16:25) so zero dark bands appear
+	for entry_e in _foxiangge_eave_glow_nodes:
+		var tier_d: Dictionary = _lighting_tiers[String(entry_e["tier"])]
+		var r_e: Vector2 = tier_d["range"]
+		var te := _smoothstep(r_e.x, r_e.y, _current_night_level)
+		var nd: Node3D = entry_e["node"]
+		if nd != null:
+			nd.visible = te > 0.005
 
 
 # ------------------------------------------------------------------------------
@@ -787,101 +813,202 @@ func _build_xumizuo_pedestal() -> void:
 
 # ------------------------------------------------------------------------------
 # 5. 3-Story Octagonal Tower of Buddhist Incense (佛香阁) ("foxiangge_1..3")
+#    Replaced with refined Tripo/Blender Foxiangge.glb + measured eave lighting
 # ------------------------------------------------------------------------------
 
+const FOXIANGGE_GLB_PATH := "res://TripoModels/Foxiangge/Foxiangge.glb"
+const FOXIANGGE_META_PATH := "res://TripoModels/Foxiangge/foxiangge_meta.json"
+const FLORA_PINE_PATH := "res://assets/models/foliage/PineAncient_LOD.glb"
+const FLORA_CYPRESS_PATH := "res://assets/models/foliage/CypressAncient_LOD.glb"
+const FLORA_DECID_PATH := "res://assets/models/foliage/WinterDeciduous_LOD.glb"
+const FLORA_SHRUB_PATH := "res://assets/models/foliage/SlopeShrubCluster_LOD.glb"
+
+var _foxiangge_eave_glow_nodes: Array[Dictionary] = []
+
+
 func _build_foxiangge() -> void:
-	var fx_pos := Vector3(0.0, 44.5, -2.5)
+	_foxiangge_eave_glow_nodes.clear()
+	var fx_pos := Vector3(0.0, 44.45, -2.0)
 	var tower := Node3D.new()
 	tower.name = "FoxianggeTower"
 	tower.position = fx_pos
 	_foxiangge_root.add_child(tower)
 
-	var st_plinth := SurfaceTool.new()
-	st_plinth.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_red := SurfaceTool.new()
-	st_red.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_dark := SurfaceTool.new()
-	st_dark.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_dougong := SurfaceTool.new()
-	st_dougong.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_roof := SurfaceTool.new()
-	st_roof.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_spire := SurfaceTool.new()
-	st_spire.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var meta := _load_json_meta(FOXIANGGE_META_PATH)
+	var y1 := float(meta.get("y1", 15.6))
+	var y2 := float(meta.get("y2", 26.8))
+	var y3 := float(meta.get("y3", 36.2))
+	var r1 := float(meta.get("r1", 12.2))
+	var r2 := float(meta.get("r2", 10.6))
+	var r3 := float(meta.get("r3", 9.0))
+	var plinth_r := clampf(float(meta.get("plinth_radius", 13.5)), 9.0, 18.0)
 
-	# 3 dedicated per-story emissive glow groups for staggered illumination
-	# Luminous champagne-gold eaves + warm amber backlit colonnade galleries (matches 07_night_foxiangge.jpeg)
-	var mat_f1_eave := _register_tier_emissive("foxiangge_1", Color(1.0, 0.80, 0.42), 3.7)
-	var mat_f1_core := _register_tier_emissive("foxiangge_1", Color(1.0, 0.62, 0.24), 2.05, Color(0.22, 0.09, 0.07))
-	var mat_f2_eave := _register_tier_emissive("foxiangge_2", Color(1.0, 0.81, 0.44), 3.9)
-	var mat_f2_core := _register_tier_emissive("foxiangge_2", Color(1.0, 0.64, 0.26), 2.15, Color(0.22, 0.09, 0.07))
-	var mat_f3_eave := _register_tier_emissive("foxiangge_3", Color(1.0, 0.82, 0.46), 4.2)
-	var mat_f3_core := _register_tier_emissive("foxiangge_3", Color(1.0, 0.68, 0.28), 2.25, Color(0.22, 0.09, 0.07))
+	var fx_model := _load_glb_scene_disk_first(FOXIANGGE_GLB_PATH)
+	if fx_model != null:
+		fx_model.name = "FoxianggeModel"
+		tower.add_child(fx_model)
+		_apply_foxiangge_snow_materials(fx_model)
+	else:
+		push_warning("Foxiangge.glb missing at %s; using minimal stone plinth placeholder" % FOXIANGGE_GLB_PATH)
+		var st_fb := SurfaceTool.new()
+		st_fb.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_append_oct_prism(st_fb, Vector3(0.0, 18.0, 0.0), 14.0, 9.0, 36.0)
+		_commit_mesh(tower, "FoxianggeFallback", st_fb, _mat_fx_plinth_lit)
 
-	var st_f1_eave := SurfaceTool.new()
-	st_f1_eave.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_f1_core := SurfaceTool.new()
-	st_f1_core.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_f2_eave := SurfaceTool.new()
-	st_f2_eave.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_f2_core := SurfaceTool.new()
-	st_f2_core.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_f3_eave := SurfaceTool.new()
-	st_f3_eave.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_f3_core := SurfaceTool.new()
-	st_f3_core.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Fitted StaticBody3D octagon approximation around the base plinth
+	var sb := StaticBody3D.new()
+	sb.name = "FoxianggeCollider"
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var cyl := CylinderShape3D.new()
+	cyl.radius = plinth_r * 0.92
+	cyl.height = 42.0
+	cs.shape = cyl
+	cs.position = Vector3(0.0, 21.0, 0.0)
+	sb.add_child(cs)
+	tower.add_child(sb)
 
-	# Octagonal Marble Plinth & Balustrade (local y = 0.0 .. 3.8)
-	_append_oct_prism(st_plinth, Vector3(0.0, 1.9, 0.0), 16.4, 15.6, 3.8)
-	_append_oct_ring_wall(st_plinth, 3.8, 15.3, 14.7, 1.15)
+	# Octagonal warm golden eave-light strips aligned strictly under real measured y1/y2/y3.
+	# Unlit strips stay hidden in daytime (16:25) via visible = (t > 0.005) inside _apply_night_lighting_internal.
+	var mat_f1_eave := _register_tier_emissive("foxiangge_1", Color(1.0, 0.80, 0.42), 3.6)
+	var mat_f2_eave := _register_tier_emissive("foxiangge_2", Color(1.0, 0.81, 0.44), 3.85)
+	var mat_f3_eave := _register_tier_emissive("foxiangge_3", Color(1.0, 0.82, 0.46), 4.15)
+	var mat_f1_core := _register_tier_emissive("foxiangge_1", Color(1.0, 0.64, 0.26), 1.95, Color(0.22, 0.09, 0.07))
+	var mat_f2_core := _register_tier_emissive("foxiangge_2", Color(1.0, 0.66, 0.28), 2.05, Color(0.22, 0.09, 0.07))
+	var mat_f3_core := _register_tier_emissive("foxiangge_3", Color(1.0, 0.70, 0.30), 2.20, Color(0.22, 0.09, 0.07))
 
-	# --- STORY 1 (local y = 3.8 .. 18.8: Main Floor 1 + Waist Mezzanine Eave 1B) ---
-	_add_foxiangge_story(
-		st_red, st_dark, st_dougong, st_roof, st_f1_eave, st_f1_core,
-		3.8, 10.2, 12.2, 14.0, 19.2, 11.4, 4.4
-	)
-	# Waist eave / mezzanine skirt (classic 4-eave Foxiangge layered rhythm)
-	_add_foxiangge_story(
-		st_red, st_dark, st_dougong, st_roof, st_f1_eave, st_f1_core,
-		14.0, 4.8, 11.0, 12.2, 17.2, 10.4, 3.3
-	)
+	var specs := [
+		["foxiangge_1", "Foxiangge1_EavesGlow", y1, r1, 0.56, mat_f1_eave, y1 - 3.6, r1 * 0.74, 2.2, mat_f1_core],
+		["foxiangge_2", "Foxiangge2_EavesGlow", y2, r2, 0.52, mat_f2_eave, y2 - 3.2, r2 * 0.74, 2.0, mat_f2_core],
+		["foxiangge_3", "Foxiangge3_EavesGlow", y3, r3, 0.48, mat_f3_eave, y3 - 2.8, r3 * 0.72, 1.8, mat_f3_core],
+	]
+	for sp in specs:
+		var t_name: String = sp[0]
+		var st_ring := SurfaceTool.new()
+		st_ring.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_append_oct_ring_band(st_ring, float(sp[2]), float(sp[3]), float(sp[4]))
+		var mi_e := _commit_mesh(tower, String(sp[1]), st_ring, sp[5], false)
+		mi_e.visible = false
+		_foxiangge_eave_glow_nodes.append({"tier": t_name, "node": mi_e})
 
-	# --- STORY 2 (local y = 18.8 .. 29.6) ---
-	_add_foxiangge_story(
-		st_red, st_dark, st_dougong, st_roof, st_f2_eave, st_f2_core,
-		18.8, 10.4, 10.0, 11.4, 16.0, 8.8, 4.0
-	)
+		var st_core := SurfaceTool.new()
+		st_core.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_append_oct_ring_band(st_core, float(sp[6]), float(sp[7]), float(sp[8]))
+		var mi_c := _commit_mesh(tower, String(sp[1]).replace("Eaves", "Core"), st_core, sp[9], false)
+		mi_c.visible = false
+		_foxiangge_eave_glow_nodes.append({"tier": t_name, "node": mi_c})
 
-	# --- STORY 3 (local y = 29.2 .. 38.8) + OCTAGONAL PYRAMIDAL SWEPT ROOF (38.8 .. 51.5) ---
-	_add_foxiangge_story(
-		st_red, st_dark, st_dougong, st_roof, st_f3_eave, st_f3_core,
-		29.2, 9.6, 8.2, 9.5, 14.2, 0.75, 12.8, true
-	)
+	# Shadowless warm golden architectural uplights outside viewer-facing side of each story
+	_add_tier_light("foxiangge_1", fx_pos + Vector3(0.0, y1 - 1.5, r1 + 8.5), Color(1.0, 0.78, 0.40), 32.0, 56.0)
+	_add_tier_light("foxiangge_2", fx_pos + Vector3(0.0, y2 - 1.2, r2 + 8.0), Color(1.0, 0.80, 0.42), 28.0, 52.0)
+	_add_tier_light("foxiangge_3", fx_pos + Vector3(0.0, y3 - 1.0, r3 + 7.5), Color(1.0, 0.82, 0.44), 26.0, 48.0)
 
-	# --- GLEAMING GOLDEN SPIRE / BAODING (local y = 51.4 .. 58.6 -> world y ~ 102m!) ---
-	_append_oct_prism(st_spire, Vector3(0.0, 52.0, 0.0), 1.65, 1.15, 1.4)
-	_append_oct_prism(st_spire, Vector3(0.0, 53.6, 0.0), 1.25, 1.45, 1.8)
-	_append_oct_prism(st_spire, Vector3(0.0, 55.2, 0.0), 1.45, 0.55, 1.6)
-	_append_oct_prism(st_spire, Vector3(0.0, 57.2, 0.0), 0.42, 0.06, 2.8)
 
-	_commit_mesh(tower, "FoxianggePlinth", st_plinth, _mat_fx_plinth_lit)
-	_commit_mesh(tower, "FoxianggeColumnsAndRailings", st_red, _mat_fx_red_lit)
-	_commit_mesh(tower, "FoxianggeCoreWalls", st_dark, _mat_dark_wood)
-	_commit_mesh(tower, "FoxianggeDougongFrieze", st_dougong, _mat_dougong)
-	_commit_mesh(tower, "FoxianggeOctagonalRoofs", st_roof, _mat_roof_grey)
-	_commit_mesh(tower, "FoxianggeGoldenSpire", st_spire, _mat_spire_gold)
+func _apply_foxiangge_snow_materials(model_root: Node) -> void:
+	var stack: Array[Node] = [model_root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			var mi := cur as MeshInstance3D
+			var mesh := mi.mesh
+			for s in range(mesh.get_surface_count()):
+				var src := mesh.surface_get_material(s)
+				if src is StandardMaterial3D:
+					var std := src as StandardMaterial3D
+					# Keep gleaming gilded finial lightning rod pure bare metal (no snow crust!)
+					if std.resource_name.to_lower().contains("goldenfinial") or std.metallic > 0.75:
+						_mat_spire_gold = std
+						continue
+					var sm := ShaderMaterial.new()
+					sm.shader = _snow_shader
+					sm.set_shader_parameter("albedo_color", std.albedo_color)
+					sm.set_shader_parameter("roughness_val", 0.78)
+					sm.set_shader_parameter("metallic_val", 1.0 if std.roughness_texture != null else std.metallic)
+					sm.set_shader_parameter("orm_packed", std.roughness_texture != null)
+					# 65%-75% upward-normal snow coverage revealing imperial yellow tiles & green eaves!
+					sm.set_shader_parameter("snow_amount", 0.80)
+					sm.set_shader_parameter("snow_max_opacity", 0.70)
+					sm.set_shader_parameter("snow_threshold", 0.54)
+					sm.set_shader_parameter("snow_softness", 0.22)
+					sm.set_shader_parameter("snow_color", Vector3(0.92, 0.95, 0.99))
+					sm.set_shader_parameter("glint_strength", 0.14)
+					sm.set_shader_parameter("noise_scale", 0.30)
+					sm.set_shader_parameter("snow_uv_scale", 0.24)
+					sm.set_shader_parameter("emission_color", Vector3(1.0, 0.78, 0.42))
+					sm.set_shader_parameter("emission_strength", 0.0)
+					if std.albedo_texture != null:
+						sm.set_shader_parameter("albedo_texture", std.albedo_texture)
+					if std.normal_texture != null:
+						sm.set_shader_parameter("normal_texture", std.normal_texture)
+						sm.set_shader_parameter("normal_scale", 0.85)
+					if std.roughness_texture != null:
+						sm.set_shader_parameter("roughness_texture", std.roughness_texture)
+					if _tex_snow_diff != null:
+						sm.set_shader_parameter("snow_albedo_texture", _tex_snow_diff)
+					if _tex_snow_nor != null:
+						sm.set_shader_parameter("snow_normal_texture", _tex_snow_nor)
+						sm.set_shader_parameter("snow_normal_scale", 0.60)
+					if _tex_snow_rgh != null:
+						sm.set_shader_parameter("snow_roughness_texture", _tex_snow_rgh)
+					mi.set_surface_override_material(s, sm)
+					var tier: Dictionary = _lighting_tiers["foxiangge_1"]
+					tier["shader_washes"].append({"mat": sm, "max_energy": 0.22})
+		for ch in cur.get_children():
+			stack.append(ch)
 
-	_commit_mesh(tower, "Foxiangge1_EavesGlow", st_f1_eave, mat_f1_eave, false)
-	_commit_mesh(tower, "Foxiangge1_CoreGlow", st_f1_core, mat_f1_core, false)
-	_commit_mesh(tower, "Foxiangge2_EavesGlow", st_f2_eave, mat_f2_eave, false)
-	_commit_mesh(tower, "Foxiangge2_CoreGlow", st_f2_core, mat_f2_core, false)
-	_commit_mesh(tower, "Foxiangge3_EavesGlow", st_f3_eave, mat_f3_eave, false)
-	_commit_mesh(tower, "Foxiangge3_CoreGlow", st_f3_core, mat_f3_core, false)
 
-	# Warm golden architectural uplight OmniLight3Ds mounted outside the viewer-facing side of each story
-	_add_tier_light("foxiangge_1", fx_pos + Vector3(0.0, 12.0, 20.5), Color(1.0, 0.78, 0.40), 30.0, 56.0)
-	_add_tier_light("foxiangge_2", fx_pos + Vector3(0.0, 24.5, 18.5), Color(1.0, 0.80, 0.42), 28.0, 52.0)
-	_add_tier_light("foxiangge_3", fx_pos + Vector3(0.0, 35.5, 16.5), Color(1.0, 0.82, 0.44), 26.0, 48.0)
+func _append_oct_ring_band(st: SurfaceTool, y_center: float, radius: float, height: float) -> void:
+	var hy := height * 0.5
+	for i in range(8):
+		var a0 := float(i) / 8.0 * TAU + PI / 8.0
+		var a1 := float(i + 1) / 8.0 * TAU + PI / 8.0
+		var b0 := Vector3(cos(a0) * radius, y_center - hy, sin(a0) * radius)
+		var b1 := Vector3(cos(a1) * radius, y_center - hy, sin(a1) * radius)
+		var t1 := Vector3(cos(a1) * radius, y_center + hy, sin(a1) * radius)
+		var t0 := Vector3(cos(a0) * radius, y_center + hy, sin(a0) * radius)
+		_add_quad(st, b1, b0, t0, t1)
+
+
+func _load_json_meta(res_path: String) -> Dictionary:
+	var abs_p := ProjectSettings.globalize_path(res_path)
+	if not FileAccess.file_exists(abs_p):
+		return {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(abs_p))
+	return parsed if parsed is Dictionary else {}
+
+
+func _load_glb_scene_disk_first(res_path: String) -> Node3D:
+	var abs_p := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_p):
+		var doc := GLTFDocument.new()
+		var st := GLTFState.new()
+		if doc.append_from_file(abs_p, st) == OK:
+			var sc := doc.generate_scene(st) as Node3D
+			if sc != null:
+				return sc
+	if ResourceLoader.exists(res_path):
+		var pk := ResourceLoader.load(res_path) as PackedScene
+		if pk != null:
+			return pk.instantiate() as Node3D
+	return null
+
+
+func _extract_mesh_disk_first(res_path: String) -> Mesh:
+	var n := _load_glb_scene_disk_first(res_path)
+	if n == null:
+		return null
+	var found: Mesh = null
+	var stack: Array[Node] = [n]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			found = (cur as MeshInstance3D).mesh
+			break
+		for ch in cur.get_children():
+			stack.append(ch)
+	n.free()
+	return found
 
 
 func _add_foxiangge_story(
@@ -1012,20 +1139,40 @@ func _build_wisdom_sea_and_flanks() -> void:
 
 
 # ------------------------------------------------------------------------------
-# 7. MultiMeshInstance3D Snow-Covered Pine Forest across Longevity Hill
+# 7. MultiMeshInstance3D Ancient Chinese Flora across Longevity Hill
+#    Replaces single-cone pine with 4 solid low-poly species (1 Draw Call each)
 # ------------------------------------------------------------------------------
 
 func _build_pine_forest() -> void:
-	var pine_mesh := _make_hill_pine_mesh()
-	var transforms: Array[Transform3D] = []
-	var customs: Array[Color] = []
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20260119
 
-	# Natural clustered groves (dense winter forest belts) plus sparse fill between them.
+	var mat_flora := _make_snow_mat(
+		Color(0.92, 0.94, 0.94), 0.90, 0.68, 0.56, 0.24, 0.34, 0.06,
+		null, null, null, Vector2(1.0, 1.0), 0.0, 0.22, 0.40
+	)
+	if mat_flora is ShaderMaterial:
+		var fm := mat_flora as ShaderMaterial
+		fm.set_shader_parameter("vertex_color_strength", 1.0)
+		fm.set_shader_parameter("noise_strength", 0.36)
+		fm.set_shader_parameter("micro_bump_strength", 0.16)
+		fm.set_shader_parameter("instance_tint_strength", 0.34)
+		fm.set_shader_parameter("instance_snow_strength", 0.14)
+
+	var mat_decid := _make_snow_mat(
+		Color(0.92, 0.90, 0.88), 0.92, 0.42, 0.68, 0.22, 0.38, 0.04,
+		null, null, null, Vector2(1.0, 1.0), 0.0, 0.24, 0.35
+	)
+	if mat_decid is ShaderMaterial:
+		var dm := mat_decid as ShaderMaterial
+		dm.set_shader_parameter("vertex_color_strength", 1.0)
+		dm.set_shader_parameter("instance_tint_strength", 0.28)
+		dm.set_shader_parameter("instance_snow_strength", 0.10)
+
+	# Build grove cluster centers for natural Chinese hill forest patches
 	var grove_centers: Array[Vector2] = []
-	for i in range(46):
-		for tries in range(30):
+	for _i in range(44):
+		for _tries in range(30):
 			var gx := rng.randf_range(-170.0, 170.0)
 			var gz := rng.randf_range(-104.0, 48.0)
 			var gell := (gx / 176.0) * (gx / 176.0) + ((gz + 22.0) / 88.0) * ((gz + 22.0) / 88.0)
@@ -1033,63 +1180,126 @@ func _build_pine_forest() -> void:
 				grove_centers.append(Vector2(gx, gz))
 				break
 
-	var target_count := 1200
+	var pine_xf: Array[Transform3D] = []
+	var pine_cu: Array[Color] = []
+	var cypress_xf: Array[Transform3D] = []
+	var cypress_cu: Array[Color] = []
+	var decid_xf: Array[Transform3D] = []
+	var decid_cu: Array[Color] = []
+	var shrub_xf: Array[Transform3D] = []
+	var shrub_cu: Array[Color] = []
+
 	var attempts := 0
-	while transforms.size() < target_count and attempts < 24000:
+	var total_target := 980
+	while (pine_xf.size() + cypress_xf.size() + decid_xf.size()) < total_target and attempts < 24000:
 		attempts += 1
 		var px: float
 		var pz: float
-		if rng.randf() < 0.68 and grove_centers.size() > 0:
-			var gc: Vector2 = grove_centers[rng.randi_range(0, grove_centers.size() - 1)]
+		if rng.randf() < 0.72 and not grove_centers.is_empty():
+			var gc := grove_centers[rng.randi_range(0, grove_centers.size() - 1)]
 			var ang := rng.randf_range(0.0, TAU)
 			var rad := rng.randf_range(0.0, 1.0)
-			rad = rad * rad * 16.0 + 2.0
+			rad = rad * rad * 18.0 + 2.0
 			px = gc.x + cos(ang) * rad
-			pz = gc.y + sin(ang) * rad * 0.8
+			pz = gc.y + sin(ang) * rad * 0.80
 		else:
-			px = rng.randf_range(-175.0, 175.0)
-			pz = rng.randf_range(-108.0, 54.0)
+			px = rng.randf_range(-174.0, 174.0)
+			pz = rng.randf_range(-106.0, 52.0)
 
-		# Stay inside elliptical hill canopy footprint
 		var ell := (px / 176.0) * (px / 176.0) + ((pz + 22.0) / 88.0) * ((pz + 22.0) / 88.0)
-		if ell > 1.0:
+		if ell > 1.0 or _is_inside_building_exclusion(px, pz):
 			continue
-
-		# Exclude architecture footprints so zero pines clip through walls or roofs
-		if _is_inside_building_exclusion(px, pz):
-			continue
-
 		var py := _sample_hill_height(px, pz)
 		if py < 1.8:
 			continue
 
-		# Slightly larger mature gnarled pines framing the central hillside flanks & behind waterfront
 		var dist_center := Vector2(px, pz).length()
-		var base_scale := lerpf(1.42, 0.92, clampf(dist_center / 160.0, 0.0, 1.0))
-		var sx := base_scale * rng.randf_range(0.70, 1.42)
-		var sy := base_scale * rng.randf_range(0.82, 1.55)
-		var sz := sx * rng.randf_range(0.88, 1.12)
-		var rot_y := rng.randf_range(0.0, TAU)
-		var tilt_x := rng.randf_range(-0.08, 0.08)
-		var tilt_z := rng.randf_range(-0.08, 0.08)
+		var base_scale := lerpf(1.38, 0.94, clampf(dist_center / 160.0, 0.0, 1.0))
+		var sx := base_scale * rng.randf_range(0.76, 1.34)
+		var sy := base_scale * rng.randf_range(0.78, 1.36)
+		var sz := sx * rng.randf_range(0.84, 1.18)
+		var basis := Basis.from_euler(Vector3(rng.randf_range(-0.07, 0.07), rng.randf_range(0.0, TAU), rng.randf_range(-0.07, 0.07))).scaled(Vector3(sx, sy, sz))
+		var xf := Transform3D(basis, Vector3(px, py - 0.35, pz))
+		var cu := Color(rng.randf(), rng.randf(), rng.randf(), rng.randf())
 
-		var basis := Basis.from_euler(Vector3(tilt_x, rot_y, tilt_z)).scaled(Vector3(sx, sy, sz))
-		transforms.append(Transform3D(basis, Vector3(px, py - 0.85, pz)))
-		customs.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
+		var pick := rng.randf()
+		if pick < 0.50:
+			pine_xf.append(xf)
+			pine_cu.append(cu)
+		elif pick < 0.82:
+			cypress_xf.append(xf)
+			cypress_cu.append(cu)
+		else:
+			decid_xf.append(xf)
+			decid_cu.append(cu)
 
+	# Seam-hiding shrub clusters concentrated behind waterfront gallery, Paiyun flanks, Xumizuo skirt & red walls
+	var seam_attempts := 0
+	while shrub_xf.size() < 240 and seam_attempts < 9000:
+		seam_attempts += 1
+		var sx_p: float
+		var sz_p: float
+		var mode := rng.randf()
+		if mode < 0.42:
+			# Behind waterfront gallery roof edge
+			sx_p = rng.randf_range(-114.0, 114.0)
+			sz_p = rng.randf_range(44.0, 56.5)
+		elif mode < 0.72:
+			# Flanking Xumizuo stone platform & Paiyun Hall sides
+			var side := -1.0 if rng.randf() < 0.5 else 1.0
+			sx_p = side * rng.randf_range(26.0, 58.0)
+			sz_p = rng.randf_range(-18.0, 48.0)
+		else:
+			# Broad hillside shrub underlayer
+			sx_p = rng.randf_range(-158.0, 158.0)
+			sz_p = rng.randf_range(-88.0, 42.0)
+
+		if _is_inside_building_exclusion(sx_p, sz_p):
+			continue
+		var py_s := _sample_hill_height(sx_p, sz_p)
+		if py_s < 1.6:
+			continue
+		var b_sc := rng.randf_range(0.85, 1.48)
+		var bs := Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf_range(0.0, TAU), rng.randf_range(-0.08, 0.08))).scaled(
+			Vector3(b_sc * rng.randf_range(0.90, 1.35), b_sc * rng.randf_range(0.75, 1.32), b_sc * rng.randf_range(0.85, 1.25))
+		)
+		shrub_xf.append(Transform3D(bs, Vector3(sx_p, py_s - 0.35, sz_p)))
+		shrub_cu.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
+
+	_spawn_flora_multimesh("HillsideAncientPines_MM", FLORA_PINE_PATH, pine_xf, pine_cu, mat_flora)
+	_spawn_flora_multimesh("HillsideAncientCypress_MM", FLORA_CYPRESS_PATH, cypress_xf, cypress_cu, mat_flora)
+	_spawn_flora_multimesh("HillsideWinterDeciduous_MM", FLORA_DECID_PATH, decid_xf, decid_cu, mat_decid)
+	_spawn_flora_multimesh("HillsideShrubClusters_MM", FLORA_SHRUB_PATH, shrub_xf, shrub_cu, mat_flora)
+
+
+func _spawn_flora_multimesh(
+	node_name: String,
+	glb_path: String,
+	xforms: Array[Transform3D],
+	customs: Array[Color],
+	mat: Material
+) -> void:
+	if xforms.is_empty():
+		return
+	var mesh := _extract_mesh_disk_first(glb_path)
+	if mesh == null:
+		push_warning("Flora GLB missing: %s" % glb_path)
+		return
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
-	mm.mesh = pine_mesh
-	mm.instance_count = transforms.size()
-	for i in range(transforms.size()):
-		mm.set_instance_transform(i, transforms[i])
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
 		mm.set_instance_custom_data(i, customs[i])
 
 	var mmi := MultiMeshInstance3D.new()
-	mmi.name = "HillsideSnowPines"
+	mmi.name = node_name
 	mmi.multimesh = mm
-	mmi.material_override = _mat_pine
+	mmi.material_override = mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_pine_root.add_child(mmi)
 
 
@@ -1112,60 +1322,6 @@ func _is_inside_building_exclusion(x: float, z: float) -> bool:
 	if (Vector2(x + 44.0, z - 14.0).length() < 9.0) or (Vector2(x + 28.0, z - 20.0).length() < 8.0):
 		return true
 	return false
-
-
-func _make_hill_pine_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 20260213
-	# 6 flared, ragged branch tiers: wide lower skirts, narrower upper crowns.
-	# Shallow flare keeps side normals near-horizontal so snow only catches the upper faces.
-	var tiers: Array = [
-		[1.35, 3.15, 1.05, 1.95],
-		[2.55, 2.85, 0.88, 1.90],
-		[3.70, 2.45, 0.72, 1.85],
-		[4.80, 1.98, 0.56, 1.78],
-		[5.85, 1.48, 0.40, 1.68],
-		[6.85, 0.98, 0.24, 1.52],
-	]
-	for t_info in tiers:
-		var yb: float = t_info[0]
-		var rb: float = t_info[1]
-		var rt: float = t_info[2]
-		var h: float = t_info[3]
-		var segs := 10
-		var rot_o := rng.randf_range(0.0, TAU)
-		for s in range(segs):
-			var a0 := float(s) / float(segs) * TAU + rot_o
-			var a1 := float(s + 1) / float(segs) * TAU + rot_o
-			# Alternating long/short branch fans + ragged rim height for a natural needle silhouette
-			var jag0 := 0.80 + 0.34 * absf(sin(a0 * 2.5 + yb * 1.7))
-			var jag1 := 0.80 + 0.34 * absf(sin(a1 * 2.5 + yb * 1.7))
-			var droop0 := -0.22 + 0.42 * rng.randf()
-			var droop1 := -0.22 + 0.42 * rng.randf()
-			var b0 := Vector3(cos(a0) * rb * jag0, yb + droop0, sin(a0) * rb * jag0)
-			var b1 := Vector3(cos(a1) * rb * jag1, yb + droop1, sin(a1) * rb * jag1)
-			var t0 := Vector3(cos(a0) * rt, yb + h, sin(a0) * rt)
-			var t1 := Vector3(cos(a1) * rt, yb + h, sin(a1) * rt)
-			_add_quad(st, b1, b0, t0, t1)
-	# Trunk visible between the lower skirts
-	_append_oct_prism(st, Vector3(0.0, 1.9, 0.0), 0.40, 0.20, 3.8)
-	# Crown spire
-	var apex := Vector3(0.0, 9.25, 0.0)
-	for s in range(6):
-		var a0 := float(s) / 6.0 * TAU
-		var a1 := float(s + 1) / 6.0 * TAU
-		var b0 := Vector3(cos(a0) * 0.30, 8.20, sin(a0) * 0.30)
-		var b1 := Vector3(cos(a1) * 0.30, 8.20, sin(a1) * 0.30)
-		st.set_uv(Vector2(0.0, 0.0))
-		st.add_vertex(b1)
-		st.set_uv(Vector2(1.0, 0.0))
-		st.add_vertex(b0)
-		st.set_uv(Vector2(0.5, 1.0))
-		st.add_vertex(apex)
-	st.generate_normals()
-	return st.commit()
 
 
 # ------------------------------------------------------------------------------

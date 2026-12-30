@@ -144,6 +144,10 @@ func get_photo_camera() -> Camera3D:
 	return _photo_cam
 
 
+func is_action_frozen() -> bool:
+	return is_active and _walker != null and _walker.is_photo_mode_active()
+
+
 func set_camera_pose(pos: Vector3, look_at_target: Vector3, fov_deg: float = 52.0) -> void:
 	if _photo_cam == null:
 		return
@@ -228,8 +232,8 @@ func _do_capture_async(custom_abs_path: String) -> String:
 
 func _enter_photo_mode() -> void:
 	if _walker != null:
-		_walker.set_movement_enabled(false)
 		_walker.set_photo_mode_active(true)
+		_walker.set_movement_enabled(false)
 		var wcam := _walker.get_camera()
 		if wcam != null:
 			_photo_cam.global_transform = wcam.global_transform

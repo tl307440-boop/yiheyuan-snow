@@ -1,0 +1,44 @@
+[remap]
+
+importer="texture"
+type="CompressedTexture2D"
+uid="uid://r7wws3f6du0a"
+path.s3tc="res://.godot/imported/PentatonicLantern_tripo_image_01a2c50d-4938-76a6-848e-aa2a8ff74db6_0_3.jpg-ac1e1e0d775d3d360d1efc46522e1c53.s3tc.ctex"
+metadata={
+"imported_formats": ["s3tc_bptc"],
+"vram_texture": true
+}
+generator_parameters={
+"md5": "709ca2fe22610dfb2c593a3a08b3e569"
+}
+
+[deps]
+
+source_file="res://TripoModels/PentatonicLantern/PentatonicLantern_tripo_image_01a2c50d-4938-76a6-848e-aa2a8ff74db6_0_3.jpg"
+dest_files=["res://.godot/imported/PentatonicLantern_tripo_image_01a2c50d-4938-76a6-848e-aa2a8ff74db6_0_3.jpg-ac1e1e0d775d3d360d1efc46522e1c53.s3tc.ctex"]
+
+[params]
+
+compress/mode=2
+compress/high_quality=false
+compress/lossy_quality=0.7
+compress/uastc_level=0
+compress/rdo_quality_loss=0.0
+compress/hdr_compression=1
+compress/normal_map=1
+compress/channel_pack=0
+mipmaps/generate=true
+mipmaps/limit=-1
+roughness/mode=1
+roughness/src_normal="res://TripoModels/PentatonicLantern/PentatonicLantern_tripo_image_01a2c50d-4938-76a6-848e-aa2a8ff74db6_0_3.jpg"
+process/channel_remap/red=0
+process/channel_remap/green=1
+process/channel_remap/blue=2
+process/channel_remap/alpha=3
+process/fix_alpha_border=true
+process/premult_alpha=false
+process/normal_map_invert_y=false
+process/hdr_as_srgb=false
+process/hdr_clamp_exposure=false
+process/size_limit=0
+detect_3d/compress_to=0

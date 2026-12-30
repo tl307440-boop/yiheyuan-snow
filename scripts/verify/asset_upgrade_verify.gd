@@ -1,0 +1,283 @@
+extends SceneTree
+## Forward+ (1600x900) Asset Upgrade profiler & visual verification harness.
+## Modes:
+##   --mode=baseline : captures baseline 16:25 & 19:41 Longevity Hill panoramas + frame time / VRAM / draw calls
+##   --mode=after    : inspects all 8 new GLB specs, samples perf delta, and captures 6 hero close-up / panorama shots
+
+const MAIN_SCENE_PATH := "res://scenes/main.tscn"
+const IceSurface := preload("res://scripts/world/ice_surface_query.gd")
+
+var _mode: String = "baseline"
+var _out_dir: String = "D:/godot/颐和园/screenshots/asset_upgrade"
+var _main_scene: Node = null
+var _cam: Camera3D = null
+
+
+func _initialize() -> void:
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--mode="):
+			_mode = arg.substr("--mode=".length()).strip_edges().to_lower()
+		elif arg.begins_with("--out-dir="):
+			_out_dir = arg.substr("--out-dir=".length()).strip_edges().trim_prefix("\"").trim_suffix("\"")
+	call_deferred("_run")
+
+
+func _run() -> void:
+	DirAccess.make_dir_recursive_absolute(_out_dir)
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+	var packed := ResourceLoader.load(MAIN_SCENE_PATH) as PackedScene
+	if packed == null:
+		push_error("Cannot load %s" % MAIN_SCENE_PATH)
+		quit(1)
+		return
+	_main_scene = packed.instantiate()
+	root.add_child(_main_scene)
+	current_scene = _main_scene
+	await _step_frames(12)
+
+	var hud := _main_scene.get_node_or_null("MinimalHUD")
+	if hud is CanvasLayer:
+		(hud as CanvasLayer).visible = false
+
+	var atmo := _main_scene.get_node_or_null("AtmosphereRig")
+	var player := _main_scene.get_node_or_null("PlayerWalker")
+	if player != null and player.has_method("set_movement_enabled"):
+		player.call("set_movement_enabled", false)
+		player.set_process_unhandled_input(false)
+
+	_cam = Camera3D.new()
+	_cam.name = "AssetUpgradeVerifyCam"
+	_cam.fov = 46.0
+	_cam.near = 0.08
+	_cam.far = 1400.0
+	_main_scene.add_child(_cam)
+	_cam.current = true
+
+	var eye_pano := Vector3(8.0, 1.67, -62.5)
+	var look_pano := Vector3(175.0, 22.0, -320.0)
+
+	# --- 16:25 暮雪 panorama + perf sample ---
+	if atmo != null and atmo.has_method("set_preset"):
+		atmo.call("set_preset", 0, true)
+	_aim_cam(eye_pano, look_pano, 46.0)
+	var stats_dusk := await _sample_perf(30, 60)
+	print("PERF_%s_1625 avg_ms=%.2f fps=%.1f vram_mb=%.1f draw_calls=%d prims=%d" % [
+		_mode.to_upper(), stats_dusk["avg_ms"], stats_dusk["fps"],
+		stats_dusk["vram_mb"], int(stats_dusk["draw_calls"]), int(stats_dusk["prims"])
+	])
+	if _mode == "baseline":
+		await _save("baseline_1625_hill_panorama")
+	else:
+		await _save("01_upgrade_1625_hill_panorama")
+
+	# --- 19:41 雪夜 panorama + perf sample ---
+	if atmo != null and atmo.has_method("set_preset"):
+		atmo.call("set_preset", 2, true)
+	_aim_cam(eye_pano, look_pano, 46.0)
+	var stats_night := await _sample_perf(30, 60)
+	print("PERF_%s_1941 avg_ms=%.2f fps=%.1f vram_mb=%.1f draw_calls=%d prims=%d" % [
+		_mode.to_upper(), stats_night["avg_ms"], stats_night["fps"],
+		stats_night["vram_mb"], int(stats_night["draw_calls"]), int(stats_night["prims"])
+	])
+	if _mode == "baseline":
+		await _save("baseline_1941_hill_panorama")
+		print("ASSET_UPGRADE_BASELINE_DONE")
+		quit(0)
+		return
+	else:
+		await _save("02_upgrade_1941_hill_night")
+
+	# --- After-mode extra hero close-ups & live asset spec verification ---
+	_print_scene_asset_specs()
+
+	var hill := _main_scene.get_node_or_null("LongevityHill") as Node3D
+	var fx_root := hill.get_node_or_null("FoxianggeRoot/FoxianggeTower") as Node3D if hill != null else null
+	if fx_root != null:
+		var fx_world := fx_root.global_position
+		var hill_fwd := (hill.global_basis * Vector3(0.0, 0.0, 1.0)).normalized()
+		var hill_right := (hill.global_basis * Vector3(1.0, 0.0, 0.0)).normalized()
+		if atmo != null and atmo.has_method("set_preset"):
+			atmo.call("set_preset", 0, true)
+		_aim_cam(fx_world + hill_fwd * 68.0 + hill_right * 22.0 + Vector3(0.0, 26.0, 0.0), fx_world + Vector3(0.0, 22.0, 0.0), 42.0)
+		await _save("03_upgrade_foxiangge_closeup")
+
+	# Switch to 19:41 snowy night for glowing interactive props
+	if atmo != null and atmo.has_method("set_preset"):
+		atmo.call("set_preset", 2, true)
+
+	# Shot 04: SkyLantern 3D close-up floating over Kunming Lake toward Foxiangge
+	var spawner := get_first_node_in_group("sky_lantern_spawner")
+	var shot4_pos := Vector3(16.0, 2.15, -42.0)
+	if spawner != null:
+		if spawner.has_method("spawn_lake_celebration_wave"):
+			spawner.call("spawn_lake_celebration_wave", 5)
+		spawner.set_process(false)
+		var slot_node := spawner.get_node_or_null("SkyLantern_00") as Node3D
+		if slot_node != null:
+			slot_node.visible = true
+			slot_node.global_position = shot4_pos
+			slot_node.rotation = Vector3(0.03, 0.35, -0.02)
+			slot_node.scale = Vector3.ONE * 1.15
+			var sl_light := slot_node.get_node_or_null("SkyLanternLight") as OmniLight3D
+			if sl_light != null:
+				sl_light.visible = true
+			var sl_body := slot_node.get_node_or_null("SkyLanternBody") as MeshInstance3D
+			if sl_body != null:
+				sl_body.set_instance_shader_parameter("fade_alpha", 1.0)
+	_aim_cam(shot4_pos + Vector3(-0.76, 0.20, 1.18), shot4_pos + Vector3(0.0, 0.26, 0.0), 40.0)
+	await _save("04_upgrade_skylantern_closeup")
+	if spawner != null:
+		spawner.set_process(true)
+
+	# Shot 05: PentatonicLantern 3D close-up (lit idle vs triggered burst)
+	var track := get_first_node_in_group("pentatonic_track")
+	if track != null and track.has_method("get_lantern_positions"):
+		var lps: Array = track.call("get_lantern_positions")
+		if lps.size() > 7:
+			var lp: Vector3 = lps[6]
+			if track.has_method("_trigger_lantern"):
+				track.call("_trigger_lantern", 6)
+			await _step_frames(3)
+			_aim_cam(lp + Vector3(-1.15, 0.16, 1.48), lp + Vector3(0.0, 0.0, 0.0), 38.0)
+			await _save("05_upgrade_pentatonic_closeup")
+
+	# Shot 06: LandmarkLampStand side-by-side comparison (unlit snow-dusted vs lit warm golden)
+	var tour := get_first_node_in_group("tour_lighting_manager")
+	var real_l3 := tour.get_node_or_null("LandmarkStand_3_lake_bridge_head") as Node3D if tour != null else null
+	if real_l3 != null:
+		real_l3.visible = false
+	var ice_y := IceSurface.surface_height_at(24.0, -44.0, -1.194)
+	var base_pt := Vector3(24.0, ice_y, -44.0)
+	var stand_scene_path := "res://scenes/props/landmark_lamp_stand.tscn"
+	if ResourceLoader.exists(stand_scene_path):
+		var st_packed := ResourceLoader.load(stand_scene_path) as PackedScene
+		if st_packed != null:
+			var cmp_root := Node3D.new()
+			cmp_root.name = "LandmarkCompareTemp"
+			_main_scene.add_child(cmp_root)
+			var left_s := st_packed.instantiate() as Node3D
+			left_s.position = base_pt + Vector3(-1.05, 0.0, 0.0)
+			cmp_root.add_child(left_s)
+			var right_s := st_packed.instantiate() as Node3D
+			right_s.position = base_pt + Vector3(1.05, 0.0, 0.0)
+			cmp_root.add_child(right_s)
+			await _step_frames(3)
+			if left_s.has_method("set_lit"):
+				left_s.call("set_lit", false, 0.0)
+			if right_s.has_method("set_lit"):
+				right_s.call("set_lit", true, 0.0)
+			await _step_frames(6)
+			_aim_cam(base_pt + Vector3(0.0, 1.48, 3.85), base_pt + Vector3(0.0, 1.15, 0.0), 42.0)
+			await _save("06_upgrade_landmark_compare")
+			cmp_root.queue_free()
+	if real_l3 != null:
+		real_l3.visible = true
+
+	print("ASSET_UPGRADE_AFTER_DONE")
+	quit(0)
+
+
+func _sample_perf(warmup: int, frames: int) -> Dictionary:
+	await _step_frames(warmup)
+	var t0 := Time.get_ticks_usec()
+	var dc_acc := 0
+	var pr_acc := 0
+	for _i in range(frames):
+		await process_frame
+		dc_acc += int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_DRAW_CALLS_IN_FRAME))
+		pr_acc += int(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_TOTAL_PRIMITIVES_IN_FRAME))
+	var dt_ms := float(Time.get_ticks_usec() - t0) / 1000.0
+	var avg_ms := dt_ms / float(maxi(frames, 1))
+	var vram_mb := float(RenderingServer.get_rendering_info(RenderingServer.RENDERING_INFO_VIDEO_MEM_USED)) / 1048576.0
+	return {
+		"avg_ms": avg_ms,
+		"fps": 1000.0 / maxf(avg_ms, 0.001),
+		"vram_mb": vram_mb,
+		"draw_calls": dc_acc / maxi(frames, 1),
+		"prims": pr_acc / maxi(frames, 1),
+	}
+
+
+func _print_scene_asset_specs() -> void:
+	var hill := _main_scene.get_node_or_null("LongevityHill")
+	if hill != null:
+		var pine_root := hill.get_node_or_null("PineForestRoot")
+		if pine_root != null:
+			for c in pine_root.get_children():
+				if c is MultiMeshInstance3D:
+					var mmi := c as MultiMeshInstance3D
+					if mmi.multimesh != null and mmi.multimesh.mesh != null:
+						print("FLORA_MM name=%s instances=%d tris_per_inst=%d" % [
+							mmi.name, mmi.multimesh.instance_count, _count_mesh_tris(mmi.multimesh.mesh)
+						])
+		var fx := hill.get_node_or_null("FoxianggeRoot/FoxianggeTower")
+		if fx != null:
+			print("FOXIANGGE_NODE tris=%d aabb_h=%.2f" % [_count_node_tris(fx), _measure_node_height(fx)])
+
+
+func _count_node_tris(n: Node) -> int:
+	var total := 0
+	if n is MeshInstance3D and (n as MeshInstance3D).mesh != null:
+		total += _count_mesh_tris((n as MeshInstance3D).mesh)
+	for c in n.get_children():
+		total += _count_node_tris(c)
+	return total
+
+
+func _count_mesh_tris(m: Mesh) -> int:
+	var total := 0
+	for s in range(m.get_surface_count()):
+		var arr := m.surface_get_arrays(s)
+		if arr.size() > Mesh.ARRAY_INDEX and arr[Mesh.ARRAY_INDEX] is PackedInt32Array:
+			var idx: PackedInt32Array = arr[Mesh.ARRAY_INDEX]
+			if idx.size() > 0:
+				total += idx.size() / 3
+				continue
+		if arr.size() > Mesh.ARRAY_VERTEX and arr[Mesh.ARRAY_VERTEX] is PackedVector3Array:
+			total += (arr[Mesh.ARRAY_VERTEX] as PackedVector3Array).size() / 3
+	return total
+
+
+func _measure_node_height(n: Node) -> float:
+	var mn := INF
+	var mx := -INF
+	var stack: Array[Node] = [n]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			var a := (cur as MeshInstance3D).mesh.get_aabb()
+			var p := (cur as MeshInstance3D).global_position
+			mn = minf(mn, p.y + a.position.y)
+			mx = maxf(mx, p.y + a.end.y)
+		for ch in cur.get_children():
+			stack.append(ch)
+	return (mx - mn) if mx > mn else 0.0
+
+
+func _step_frames(n: int) -> void:
+	for _i in range(n):
+		await physics_frame
+	for _i in range(2):
+		await process_frame
+
+
+func _aim_cam(pos: Vector3, look_at_pt: Vector3, fov_deg: float) -> void:
+	if _cam == null:
+		return
+	_cam.fov = fov_deg
+	_cam.global_transform = Transform3D(Basis.IDENTITY, pos).looking_at(look_at_pt, Vector3.UP)
+	_cam.current = true
+
+
+func _save(shot_name: String) -> void:
+	if _cam != null:
+		_cam.current = true
+	for _i in range(16):
+		await process_frame
+	await RenderingServer.frame_post_draw
+	var img := root.get_texture().get_image()
+	if img != null and not img.is_empty():
+		var p := _out_dir.path_join("%s.png" % shot_name)
+		img.save_png(p)
+		print("UPGRADE_CAPTURED %s (%dx%d)" % [p, img.get_width(), img.get_height()])

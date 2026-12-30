@@ -10,6 +10,17 @@ uniform float roughness_val : hint_range(0.0, 1.0) = 0.72;
 uniform vec2 uv_scale = vec2(1.0, 1.0);
 
 // V2.1 PBR texture maps (safe hint_normal / hint_default_white fallbacks)
+global uniform sampler2D snow_trail_tex : filter_linear, repeat_disable;
+global uniform vec2 snow_trail_origin;
+global uniform float snow_trail_size;
+global uniform float snow_trail_active;
+global uniform vec3 sun_dir_world;
+global uniform vec3 sun_color_world;
+global uniform vec3 lantern_glint_tint;
+global uniform float lantern_glint_intensity;
+global uniform vec3 local_lamp_pos;
+global uniform float local_lamp_energy;
+
 uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float normal_scale : hint_range(0.0, 2.0) = 1.0;
 uniform sampler2D roughness_texture : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -42,13 +53,18 @@ uniform float cliff_slope_start = 0.32;
 uniform float cliff_slope_end = 0.74;
 uniform float cliff_world_scale = 0.045;
 
-// Optional per-instance variation via MultiMesh INSTANCE_CUSTOM (x=tint, y=snow offset)
+// Optional per-instance variation via MultiMesh INSTANCE_CUSTOM (x=tint, y=snow offset, z=hue shift)
 uniform float instance_tint_strength : hint_range(0.0, 1.0) = 0.0;
 uniform float instance_snow_strength : hint_range(0.0, 0.4) = 0.0;
+// Optional backward-compatible extensions for glTF ORM, semi-snow roofs, & vertex-colored MultiMesh flora
+uniform bool orm_packed = false;
+uniform float snow_max_opacity : hint_range(0.0, 1.0) = 1.0;
+uniform float vertex_color_strength : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
 varying vec4 v_inst;
+varying vec3 v_vcol;
 
 // Precision-safe hash (avoids sin() banding at large world coordinates)
 float hash31(vec3 p) {
@@ -167,18 +183,37 @@ vec3 apply_tangent_normal_safe(vec3 n_view, vec3 view_pos, vec2 uv, vec3 map_rgb
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_world_normal = normalize(MODEL_NORMAL_MATRIX * NORMAL);
+	if (snow_trail_active > 0.5 && v_world_normal.y > 0.72 && snow_amount > 0.05 && v_world_pos.y > -1.4 && v_world_pos.y < 1.05) {
+		vec2 tr_uv = (v_world_pos.xz - snow_trail_origin) / max(snow_trail_size, 1.0) + vec2(0.5);
+		float edge_x = smoothstep(0.02, 0.06, tr_uv.x) * smoothstep(0.98, 0.94, tr_uv.x);
+		float edge_y = smoothstep(0.02, 0.06, tr_uv.y) * smoothstep(0.98, 0.94, tr_uv.y);
+		float tr_mask = edge_x * edge_y;
+		if (tr_mask > 0.001) {
+			vec2 tr = textureLod(snow_trail_tex, tr_uv, 0.0).rg;
+			float disp = (-tr.r * 0.055 + tr.g * 0.028) * tr_mask * snow_amount;
+			VERTEX.y += disp;
+			v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+		}
+	}
 	vec4 ic = INSTANCE_CUSTOM;
 	if (ic.x + ic.y + ic.z + ic.w < 0.0001) {
 		ic = vec4(0.5, 0.5, 0.5, 0.5);
 	}
 	v_inst = ic;
+	v_vcol = COLOR.rgb;
 }
 
 void fragment() {
 	vec2 uv = UV * uv_scale;
 	vec4 tex_sample = texture(albedo_texture, uv);
 	vec3 base_albedo = tex_sample.rgb * albedo_color.rgb;
-	float base_rough_tex = texture(roughness_texture, uv).r;
+	if (vertex_color_strength > 0.001) {
+		base_albedo *= mix(vec3(1.0), v_vcol, vertex_color_strength);
+	}
+	vec3 rm_sample = texture(roughness_texture, uv).rgb;
+	float base_rough_tex = orm_packed ? rm_sample.g : rm_sample.r;
+	float base_metal_eff = orm_packed ? clamp(metallic_val * rm_sample.b, 0.0, 1.0) : metallic_val;
+	float base_ao = orm_packed ? mix(1.0, rm_sample.r, 0.85) : 1.0;
 	float base_roughness = clamp(roughness_val * base_rough_tex, 0.05, 1.0);
 
 	vec3 wn = normalize(v_world_normal);
@@ -200,9 +235,12 @@ void fragment() {
 		base_roughness = mix(base_roughness, 0.92, cliff_mask * 0.6);
 	}
 
-	// Optional per-instance colour variation
-	float inst_var = (v_inst.x - 0.5) * 2.0 * instance_tint_strength;
-	base_albedo *= vec3(1.0 + inst_var * 0.55, 1.0 + inst_var * 0.72, 1.0 + inst_var * 0.50);
+	// Optional per-instance colour variation (value + cool pine / deep ink / winter brown hue shift)
+	if (instance_tint_strength > 0.001) {
+		float inst_var = (v_inst.x - 0.5) * 2.0 * instance_tint_strength;
+		float hue_s = (v_inst.z - 0.5) * 2.0 * instance_tint_strength;
+		base_albedo *= vec3(1.0 + inst_var * 0.55 + hue_s * 0.24, 1.0 + inst_var * 0.65 - abs(hue_s) * 0.14, 1.0 + inst_var * 0.50 - hue_s * 0.18);
+	}
 	float macro_noise = triplanar_snow_noise(v_world_pos, wn);
 	float detail_noise = value_noise3(v_world_pos * (noise_scale * 4.7) + vec3(3.1, 8.7, 1.9));
 	float drift_noise = macro_noise * 0.72 + detail_noise * 0.28;
@@ -220,6 +258,7 @@ void fragment() {
 	snow_mask *= smoothstep(0.0, 0.12, snow_amount);
 	// Snow does not cling to steep exposed rock faces
 	snow_mask *= 1.0 - clamp(cliff_mask * 0.92, 0.0, 0.92);
+	snow_mask *= snow_max_opacity;
 
 	// 1. Base material tangent-space PBR normal map (softened underneath snow blanket)
 	vec3 view_normal = normalize(NORMAL);
@@ -279,36 +318,112 @@ void fragment() {
 		}
 	}
 
+	// M3: Dynamic snowskate groove depth & pushed berm relief (ground snow surfaces only)
+	float tr_groove = 0.0;
+	float tr_berm = 0.0;
+	float tr_active_mask = 0.0;
+	if (snow_trail_active > 0.5 && wn.y > 0.72 && snow_mask > 0.15 && v_world_pos.y > -1.4 && v_world_pos.y < 1.05) {
+		vec2 tr_uv = (v_world_pos.xz - snow_trail_origin) / max(snow_trail_size, 1.0) + vec2(0.5);
+		float edge_x = smoothstep(0.02, 0.06, tr_uv.x) * smoothstep(0.98, 0.94, tr_uv.x);
+		float edge_y = smoothstep(0.02, 0.06, tr_uv.y) * smoothstep(0.98, 0.94, tr_uv.y);
+		tr_active_mask = edge_x * edge_y * smoothstep(0.15, 0.45, snow_mask);
+		if (tr_active_mask > 0.001) {
+			vec2 tc = texture(snow_trail_tex, tr_uv).rg;
+			if (tc.r + tc.g > 0.002) {
+				float tx = 1.0 / 1024.0;
+				vec2 tl = texture(snow_trail_tex, tr_uv + vec2(-tx, 0.0)).rg;
+				vec2 trr = texture(snow_trail_tex, tr_uv + vec2(tx, 0.0)).rg;
+				vec2 td = texture(snow_trail_tex, tr_uv + vec2(0.0, -tx)).rg;
+				vec2 tu = texture(snow_trail_tex, tr_uv + vec2(0.0, tx)).rg;
+				float hc_l = -tl.r * 0.055 + tl.g * 0.028;
+				float hc_r = -trr.r * 0.055 + trr.g * 0.028;
+				float hc_d = -td.r * 0.055 + td.g * 0.028;
+				float hc_u = -tu.r * 0.055 + tu.g * 0.028;
+				vec3 groove_grad = vec3(hc_l - hc_r, 0.0, hc_d - hc_u) * (14.5 * tr_active_mask);
+				view_normal = normalize(view_normal + (VIEW_MATRIX * vec4(groove_grad, 0.0)).xyz);
+				tr_groove = tc.r * tr_active_mask;
+				tr_berm = tc.g * tr_active_mask;
+			}
+		}
+	}
+
 	NORMAL = view_normal;
 
-	// Snow color with PBR snow albedo detail + cool crevice variation
+	// Snow color with PBR snow albedo detail + cool crevice variation + recessed skate grooves
 	vec3 snow_tinted = snow_color * mix(vec3(1.0), snow_tex_rgb, 0.45);
 	vec3 shaded_snow = mix(snow_shadow_tint, snow_tinted, clamp(0.45 + drift_noise * 0.65, 0.0, 1.0));
+	shaded_snow *= mix(vec3(1.0), vec3(0.70, 0.77, 0.88), tr_groove * 0.78);
+	shaded_snow += vec3(0.05, 0.055, 0.06) * tr_berm;
 	float eff_snow_rough = clamp(snow_roughness * mix(0.85, 1.05, snow_rough_tex), 0.50, 1.0);
+	eff_snow_rough = mix(eff_snow_rough, 0.56, tr_groove * 0.65);
 
-	// Subtle crystalline snow glint (distance-attenuated so far hills never shimmer)
+	// M4: View-dependent anti-aliased 2-octave circular pinpoint micro-facet snow glitter
 	vec3 to_cam = CAMERA_POSITION_WORLD - v_world_pos;
 	float cam_dist = length(to_cam);
 	vec3 view_dir_w = to_cam / max(cam_dist, 0.001);
-	float dist_fade = 1.0 - smoothstep(14.0, 65.0, cam_dist);
+	float dist_fade = 1.0 - smoothstep(10.0, 34.0, cam_dist);
+	float px_w = max(length(dFdx(v_world_pos)), length(dFdy(v_world_pos)));
+	vec2 wp_g = (abs(wn.y) > 0.6) ? v_world_pos.xz : ((abs(wn.x) > 0.6) ? v_world_pos.zy : v_world_pos.xy);
 
-	vec3 crystal_cell = floor(v_world_pos * 19.0);
-	vec3 rand_vec = hash33(crystal_cell) * 2.0 - 1.0;
-	vec3 facet_dir = normalize(wn + rand_vec * 0.85);
-	float sparkle_hit = pow(max(dot(facet_dir, normalize(view_dir_w + vec3(0.25, 0.72, 0.35))), 0.0), 42.0);
-	float crystal_gate = step(0.84, hash31(crystal_cell + vec3(17.3, 4.1, 9.7)));
-	float glint = sparkle_hit * crystal_gate * glint_strength * snow_mask * dist_fade;
+	vec3 sun_d = normalize(sun_dir_world);
+	vec3 h_sun = normalize(view_dir_w + sun_d);
+	float night_ramp = smoothstep(0.08, 0.72, lantern_glint_intensity);
+	vec3 to_lamp = local_lamp_pos - v_world_pos;
+	float lamp_dist = length(to_lamp);
+	float lamp_w = clamp(local_lamp_energy / (1.0 + lamp_dist * lamp_dist * 0.018), 0.0, 1.0);
+	vec3 ambient_warm_dir = normalize(vec3(-0.35, 0.45, -0.55));
+	vec3 lamp_dir = normalize(mix(ambient_warm_dir, to_lamp / max(lamp_dist, 0.001), lamp_w));
+	vec3 h_lamp = normalize(view_dir_w + lamp_dir);
+
+	float sun_sparkle = 0.0;
+	float lamp_sparkle = 0.0;
+	for (int oct = 0; oct < 2; oct++) {
+		float cell_s = (oct == 0) ? 20.0 : 13.0;
+		float nyquist = smoothstep(0.72, 0.16, px_w * cell_s);
+		if (nyquist > 0.005 && dist_fade > 0.005) {
+			vec2 cell_uv = wp_g * cell_s + vec2(float(oct) * 19.7, float(oct) * 7.3);
+			vec2 cid2 = floor(cell_uv);
+			vec2 f_uv = fract(cell_uv);
+			vec3 c_id = vec3(cid2.x, floor(v_world_pos.y * 4.0) + float(oct) * 37.3, cid2.y);
+			float gate = step((oct == 0) ? 0.62 : 0.70, hash31(c_id + vec3(17.3, 4.1, 9.7)));
+			if (gate > 0.5) {
+				vec3 rnd = hash33(c_id);
+				vec2 dot_pos = vec2(0.22) + 0.56 * rnd.xy;
+				float d_dot = length(f_uv - dot_pos);
+				float radius = (oct == 0) ? 0.15 : 0.12;
+				float pinpoint = pow(clamp(1.0 - d_dot / radius, 0.0, 1.0), 2.4);
+				if (pinpoint > 0.005) {
+					vec3 facet = normalize(wn + (hash33(c_id + vec3(3.1, 8.2, 5.7)) * 2.0 - 1.0) * 0.90);
+					float oct_w = ((oct == 0) ? 1.0 : 0.78) * nyquist * pinpoint;
+					sun_sparkle += pow(max(dot(facet, h_sun), 0.0), 22.0) * oct_w;
+					lamp_sparkle += pow(max(dot(facet, h_lamp), 0.0), 18.0) * oct_w;
+				}
+			}
+		}
+	}
+
+	float glint_base = glint_strength * snow_mask * dist_fade * 2.2;
+	float day_glint = sun_sparkle * glint_base * (1.0 - night_ramp * 0.65);
+	float warm_glint = lamp_sparkle * glint_base * lantern_glint_intensity * (0.50 + 0.90 * lamp_w);
+	float glint_sum = clamp(day_glint + warm_glint, 0.0, 2.4);
 
 	vec3 final_albedo = mix(base_albedo, shaded_snow, snow_mask);
-	final_albedo += vec3(0.95, 0.98, 1.0) * glint * 0.55;
+	final_albedo += mix(vec3(0.95, 0.98, 1.0), sun_color_world, 0.25) * day_glint * 1.45;
+	final_albedo += lantern_glint_tint * warm_glint * 1.35;
 
 	ALBEDO = final_albedo;
-	ROUGHNESS = clamp(mix(base_roughness, eff_snow_rough, snow_mask) - glint * 0.45, 0.05, 1.0);
-	METALLIC = mix(metallic_val, 0.0, snow_mask);
-	SPECULAR = mix(0.44, 0.58, snow_mask) + glint * 0.35;
+	ROUGHNESS = clamp(mix(base_roughness, eff_snow_rough, snow_mask) - glint_sum * 0.42, 0.05, 1.0);
+	METALLIC = mix(base_metal_eff, 0.0, snow_mask);
+	AO = mix(base_ao, 1.0, snow_mask);
+	SPECULAR = mix(0.44, 0.58, snow_mask) + clamp(glint_sum * 0.35, 0.0, 0.42);
 	BACKLIGHT = shaded_snow * (0.07 * snow_mask);
 
+	vec3 base_em = vec3(0.0);
 	if (emission_strength > 0.001) {
-		EMISSION = emission_color * emission_strength * (1.0 - snow_mask * 0.65);
+		base_em = emission_color * emission_strength * (1.0 - snow_mask * 0.65);
+	}
+	vec3 warm_glint_em = lantern_glint_tint * warm_glint * 2.1 + vec3(0.95, 0.98, 1.0) * day_glint * 1.15;
+	if (emission_strength > 0.001 || dot(warm_glint_em, warm_glint_em) > 1e-6) {
+		EMISSION = base_em + warm_glint_em;
 	}
 }

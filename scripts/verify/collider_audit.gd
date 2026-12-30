@@ -4,11 +4,11 @@ extends SceneTree
 ## columns, balustrades, stone lions, rocks/boulders, willow trunks, snowman, and pier structures.
 
 const MAIN_SCENE_PATH := "res://scenes/main.tscn"
-const AUDIT_ROOTS := ["LongCorridor", "BridgeApproach", "LakesidePromenade", "MarbleBoatPier", "SnowmanSpot"]
+const AUDIT_ROOTS := ["LongCorridor", "BridgeApproach", "LakesidePromenade", "MarbleBoatPier", "SnowmanSpot", "TourLightingManager"]
 
 const OBSTACLE_TOKENS := [
 	"column", "lion", "balustrade", "rail", "bench", "rock", "boulder",
-	"taihu", "willow", "trunk", "snowman", "marbleboat", "boat", "pillar", "post", "wall", "parapet"
+	"taihu", "willow", "trunk", "snowman", "marbleboat", "boat", "pillar", "post", "wall", "parapet", "landmarklampstand"
 ]
 const IGNORE_TOKENS := [
 	"shadowprox", "veil", "leaf", "leaves", "foliage", "canopy", "roof", "tile", "eave",
@@ -139,7 +139,7 @@ func _transform_aabb(xf: Transform3D, aabb: AABB) -> AABB:
 func _is_obstacle_name(node_path: String) -> bool:
 	var low := node_path.to_lower()
 	for ig in IGNORE_TOKENS:
-		if low.contains(ig) and not (low.contains("balustrade") or low.contains("bridgestonelion") or low.contains("scannedrocks") or low.contains("bench") or low.contains("rail")):
+		if low.contains(ig) and not (low.contains("balustrade") or low.contains("bridgestonelion") or low.contains("scannedrocks") or low.contains("bench") or low.contains("rail") or low.contains("landmarklampstand")):
 			return false
 	if low.contains("shadowprox") or low.contains("willowveil"):
 		return false
@@ -160,6 +160,8 @@ func _collect_obstacle_visuals(node: Node, out: Array[Dictionary]) -> void:
 				var wa := _transform_aabb(mi.global_transform, mi.mesh.get_aabb())
 				if tag.to_lower().contains("willow") or tag.to_lower().contains("wintertree"):
 					wa = _mesh_slice_aabb(mi, 0.15, 1.75)
+				elif tag.to_lower().contains("landmarklampstand"):
+					wa = _mesh_slice_aabb(mi, 0.05, 1.55)
 				# Only audit player-height obstacles (base <= 1.8m, extends >= 0.28m above y=0 or base)
 				if wa.size.length_squared() > 0.001 and wa.position.y <= 1.8 and wa.end.y >= 0.25 and wa.size.x < 40.0 and wa.size.z < 40.0:
 					out.append({"name": tag, "aabb": wa})

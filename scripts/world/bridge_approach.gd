@@ -450,13 +450,21 @@ func _build_bridge_balustrades_and_lions() -> void:
 	var post_count := 13 # 13 bays -> 14 posts per side!
 	var has_glb_lion := AssetCatalog.has_asset("stone_lion")
 	var lion_xforms: Array[Transform3D] = []
-	var bridge_rail_curves: Array = []
+	var curb_curves: Array = []
 
 	for side: float in [-1.0, 1.0]:
 		var side_name := "East" if side > 0.0 else "West"
 		var rail_pts: Array[Vector3] = []
 		var rail_normals: Array[Vector3] = []
-		var curve_pts := PackedVector3Array()
+		var curb_base_pts := PackedVector3Array()
+		var curb_crest_pts := PackedVector3Array()
+		var curb_steps := 16
+		for ci in range(curb_steps + 1):
+			var ct := lerpf(0.06, 0.94, float(ci) / float(curb_steps))
+			var cfr := _frame_at(ct)
+			var cpos: Vector3 = cfr["pos"] + cfr["right"] * (side * (float(cfr["hw"]) - 0.58))
+			curb_base_pts.append(cpos)
+			curb_crest_pts.append(cpos + Vector3(0.0, 0.48, 0.0))
 
 		for p_i in range(post_count + 1):
 			var t := float(p_i) / float(post_count)
@@ -468,7 +476,6 @@ func _build_bridge_balustrades_and_lions() -> void:
 			var post_pos := c + right * (side * hw)
 			rail_pts.append(post_pos)
 			rail_normals.append(right * side)
-			curve_pts.append(post_pos + Vector3(0.0, 0.975, 0.0))
 
 			# Place Tripo Hero Guardian Stone Lion on every post from index 1..post_count (skipping index 0
 			# on East side where LakesidePromenade already places a corner post at (10.22, 4.0)!)
@@ -521,11 +528,13 @@ func _build_bridge_balustrades_and_lions() -> void:
 				true
 			)
 
-		bridge_rail_curves.append([
-			"Bridge%sCurvedRail" % side_name,
-			curve_pts,
-			Vector3(side, 0.0, 0.0),
-		])
+		curb_curves.append({
+			"side": side_name,
+			"rail_id": "Bridge%sCurvedRail" % side_name,
+			"base_pts": curb_base_pts,
+			"crest_pts": curb_crest_pts,
+			"open_side": Vector3(side, 0.0, 0.0),
+		})
 
 	# Closed end railing at z = +38.0 (t = 1.0) so player walks safely to bridgehead overlook
 	var end_fr := _frame_at(1.0)
@@ -561,12 +570,7 @@ func _build_bridge_balustrades_and_lions() -> void:
 		"BridgeRail"
 	)
 
-	var gr_holder := Node3D.new()
-	gr_holder.name = "BridgeGrindRails"
-	_gen_root.add_child(gr_holder)
-	for rc in bridge_rail_curves:
-		var gr := GrindRailScript.create_from_points(rc[1], String(rc[0]), rc[2], 0.88, 3.6)
-		gr_holder.add_child(gr)
+	_build_bridge_inner_curb_rails(curb_curves)
 
 	# GPU-Instance all Hero Tripo Stone Lion pillars in 1 Draw Call (+ 1 shadow proxy MultiMesh)
 	if has_glb_lion and not lion_xforms.is_empty():
@@ -645,3 +649,49 @@ func _build_bridge_balustrades_and_lions() -> void:
 				lb.add_child(lc)
 				lb.transform = Transform3D(xf.basis.orthonormalized(), xf.origin)
 				_gen_root.add_child(lb)
+
+
+func _build_bridge_inner_curb_rails(curb_curves: Array) -> void:
+	var curb_holder := Node3D.new()
+	curb_holder.name = "BridgeCurbRails"
+	_gen_root.add_child(curb_holder)
+	var gr_holder := Node3D.new()
+	gr_holder.name = "BridgeGrindRails"
+	_gen_root.add_child(gr_holder)
+
+	var marble := LakesideBuilder.mat_marble()
+	var coping := LakesideBuilder.mat_marble_coping()
+
+	for cc in curb_curves:
+		var side_name := String(cc["side"])
+		var base_pts: PackedVector3Array = cc["base_pts"]
+		var crest_pts: PackedVector3Array = cc["crest_pts"]
+		for i in range(base_pts.size() - 1):
+			var p0 := base_pts[i]
+			var p1 := base_pts[i + 1]
+			var delta := p1 - p0
+			var seg_len := delta.length()
+			if seg_len < 0.05:
+				continue
+			var mid := (p0 + p1) * 0.5
+			var dir := delta / seg_len
+			var basis := Transform3D(Basis.IDENTITY, mid).looking_at(mid + dir, Vector3.UP).basis
+			var sb := StaticBody3D.new()
+			sb.name = "BridgeInnerCurb_%s_%02d" % [side_name, i]
+			sb.transform = Transform3D(basis, mid)
+			sb.add_to_group("ice_grind_rail")
+			sb.set_meta("surface_type", "stone")
+			curb_holder.add_child(sb)
+
+			LakesideBuilder._add_chamfered_box(sb, Vector3(0.0, 0.23, 0.0), Vector3(0.14, 0.46, seg_len + 0.04), marble, "CurbBody", 0.014)
+			LakesideBuilder._add_chamfered_box(sb, Vector3(0.0, 0.452, 0.0), Vector3(0.16, 0.056, seg_len + 0.04), coping, "CurbCoping", 0.010)
+
+			var cs := CollisionShape3D.new()
+			var bshape := BoxShape3D.new()
+			bshape.size = Vector3(0.16, 0.49, seg_len + 0.06)
+			cs.shape = bshape
+			cs.position = Vector3(0.0, 0.245, 0.0)
+			sb.add_child(cs)
+
+		var gr := GrindRailScript.create_from_points(crest_pts, String(cc["rail_id"]), cc["open_side"], 0.88, 3.6)
+		gr_holder.add_child(gr)

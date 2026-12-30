@@ -57,6 +57,10 @@ var _marble_boat_pier: Node
 var _presets: Array[Dictionary] = []
 var _last_emitted_label: String = ""
 var _last_lantern_level: float = 0.0
+var _base_shadow_opacity: float = 0.88
+var _local_lamp_shadow_relief: float = 0.0
+var _dbg_sun_dir_world: Vector3 = Vector3(-0.66, 0.34, 0.67)
+var _dbg_lantern_glint_intensity: float = 0.15
 
 
 func _ready() -> void:
@@ -179,6 +183,19 @@ func get_sun_color() -> Color:
 func get_night_factor() -> float:
 	var st := _sample_state_at_hours(current_time_hours)
 	return clampf(float(st["night_lighting"]), 0.0, 1.0)
+
+
+func set_local_lamp_shadow_relief(relief: float) -> void:
+	_local_lamp_shadow_relief = clampf(relief, 0.0, 1.0)
+	if _sun_light != null:
+		_sun_light.shadow_opacity = lerpf(_base_shadow_opacity, _base_shadow_opacity * 0.36, _local_lamp_shadow_relief)
+
+
+func get_glitter_debug_params() -> Dictionary:
+	return {
+		"sun_dir_world": _dbg_sun_dir_world,
+		"lantern_glint_intensity": _dbg_lantern_glint_intensity,
+	}
 
 
 func refresh_hdri_assets() -> int:
@@ -519,8 +536,8 @@ func _init_presets() -> void:
 			"weather_label": "雪夜亮灯",
 			"sun_dir_sky": Vector3(-0.58, 0.42, 0.69).normalized(),
 			"sun_color": Color(0.54, 0.70, 1.0),
-			"sun_energy": 0.68,
-			"shadow_opacity": 0.78,
+			"sun_energy": 0.44,
+			"shadow_opacity": 0.50,
 			"sky_top": Color(0.036, 0.072, 0.145),
 			"sky_horizon": Color(0.115, 0.185, 0.305),
 			"sky_curve": 0.24,
@@ -614,8 +631,10 @@ func _apply_time_state(hours: float, force_emit: bool) -> void:
 	var st := _sample_state_at_hours(hours)
 
 	# 1. Sun / Moon DirectionalLight3D (+Z points toward sun in ProceduralSkyMaterial)
+	var sky_dir := (st["sun_dir_sky"] as Vector3).normalized()
+	var sun_col: Color = st["sun_color"]
+	_base_shadow_opacity = float(st["shadow_opacity"])
 	if _sun_light != null:
-		var sky_dir := (st["sun_dir_sky"] as Vector3).normalized()
 		var z_axis := sky_dir
 		var x_axis := Vector3.UP.cross(z_axis)
 		if x_axis.length_squared() < 0.0001:
@@ -623,9 +642,19 @@ func _apply_time_state(hours: float, force_emit: bool) -> void:
 		x_axis = x_axis.normalized()
 		var y_axis := z_axis.cross(x_axis).normalized()
 		_sun_light.global_basis = Basis(x_axis, y_axis, z_axis)
-		_sun_light.light_color = st["sun_color"]
+		_sun_light.light_color = sun_col
 		_sun_light.light_energy = float(st["sun_energy"])
-		_sun_light.shadow_opacity = float(st["shadow_opacity"])
+		_sun_light.shadow_opacity = lerpf(_base_shadow_opacity, _base_shadow_opacity * 0.36, _local_lamp_shadow_relief)
+
+	# Sync M4 global shader parameters for view-dependent diamond/lantern snow glitter
+	var lantern_lvl_gl := float(st["lantern_intensity"])
+	var night_lvl_gl := float(st["night_lighting"])
+	_dbg_sun_dir_world = sky_dir
+	_dbg_lantern_glint_intensity = lerpf(0.06, 1.35, clampf(lantern_lvl_gl * (0.25 + 0.75 * night_lvl_gl), 0.0, 1.0))
+	RenderingServer.global_shader_parameter_set("sun_dir_world", sky_dir)
+	RenderingServer.global_shader_parameter_set("sun_color_world", Vector3(sun_col.r, sun_col.g, sun_col.b))
+	RenderingServer.global_shader_parameter_set("lantern_glint_tint", Vector3(1.0, 0.78, 0.40))
+	RenderingServer.global_shader_parameter_set("lantern_glint_intensity", _dbg_lantern_glint_intensity)
 
 	# 2. Sky Material (optional winter HDRI PanoramaSkyMaterial with seamless ProceduralSkyMaterial fallback)
 	if _sky_mat != null:

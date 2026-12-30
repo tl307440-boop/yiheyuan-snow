@@ -24,20 +24,31 @@ const BRIDGE_SCENE_PATH := "res://scenes/world/bridge_approach.tscn"
 
 var marble_boat_pier: Node3D
 var bridge_approach: Node3D
+var pentatonic_track: Node3D
+var tour_lighting: Node3D
+var sky_lanterns: Node3D
 
 
 func _ready() -> void:
 	_cleanup_editor_bridge_previews()
 	_mount_optional_world_expansions()
 	_mount_ice_playground()
+	_mount_p2_healing_loop()
 	_wire_subsystems()
 	_check_cli_verify_hook()
 
 
 func _cleanup_editor_bridge_previews() -> void:
+	var preview_prefixes := ["LolitaPlayer", "Foxiangge", "SkyLantern", "PentatonicLantern", "LandmarkLampStand"]
+	var protected_names := ["SkyLanternSpawner", "PentatonicTrack", "TourLightingManager"]
 	for child in get_children():
-		if child != player_walker and String(child.name).begins_with("LolitaPlayer"):
-			child.queue_free()
+		var cname := String(child.name)
+		if child == player_walker or cname in protected_names:
+			continue
+		for pfx in preview_prefixes:
+			if cname == pfx or cname.begins_with(pfx + "_") or cname.begins_with(pfx + " "):
+				child.queue_free()
+				break
 
 
 func _exit_tree() -> void:
@@ -92,6 +103,38 @@ func _mount_ice_playground() -> void:
 	add_child(playground)
 
 
+func _mount_p2_healing_loop() -> void:
+	if get_node_or_null("PentatonicTrack") == null:
+		var pt_script := load("res://scripts/world/pentatonic_track.gd") as Script
+		if pt_script != null:
+			pentatonic_track = Node3D.new()
+			pentatonic_track.name = "PentatonicTrack"
+			pentatonic_track.set_script(pt_script)
+			add_child(pentatonic_track)
+	else:
+		pentatonic_track = get_node_or_null("PentatonicTrack") as Node3D
+
+	if get_node_or_null("SkyLanternSpawner") == null:
+		var sl_script := load("res://scripts/world/sky_lantern_spawner.gd") as Script
+		if sl_script != null:
+			sky_lanterns = Node3D.new()
+			sky_lanterns.name = "SkyLanternSpawner"
+			sky_lanterns.set_script(sl_script)
+			add_child(sky_lanterns)
+	else:
+		sky_lanterns = get_node_or_null("SkyLanternSpawner") as Node3D
+
+	if get_node_or_null("TourLightingManager") == null:
+		var tl_script := load("res://scripts/world/tour_lighting_manager.gd") as Script
+		if tl_script != null:
+			tour_lighting = Node3D.new()
+			tour_lighting.name = "TourLightingManager"
+			tour_lighting.set_script(tl_script)
+			add_child(tour_lighting)
+	else:
+		tour_lighting = get_node_or_null("TourLightingManager") as Node3D
+
+
 func _wire_subsystems() -> void:
 	# 1. AtmosphereController -> World scenes (lanterns, Longevity Hill, lake tint, Marble Boat Pier)
 	if atmosphere != null:
@@ -118,6 +161,16 @@ func _wire_subsystems() -> void:
 	# 5. AtmosphereController + WalkerController + PhotoModeController + BenchSit + Snowman -> MinimalHUD
 	if minimal_hud != null:
 		minimal_hud.bind_systems(atmosphere, player_walker, photo_mode, bench_sit, snowman_spot)
+
+	# 6. P2 Healing Tour Loop (PentatonicTrack, TourLightingManager, SkyLanternSpawner)
+	if pentatonic_track != null and pentatonic_track.has_method("bind_walker"):
+		pentatonic_track.call("bind_walker", player_walker)
+	if sky_lanterns != null and sky_lanterns.has_method("bind_systems"):
+		sky_lanterns.call("bind_systems", atmosphere, player_walker, bench_sit, photo_mode, tour_lighting)
+	if tour_lighting != null and tour_lighting.has_method("bind_systems"):
+		tour_lighting.call("bind_systems", atmosphere, longevity_hill, player_walker, bench_sit, photo_mode, sky_lanterns, minimal_hud)
+	if minimal_hud != null and minimal_hud.has_method("bind_tour_lighting"):
+		minimal_hud.call("bind_tour_lighting", tour_lighting)
 
 	# 6. Refresh initial player surface ("stone" inside Long Corridor at spawn (0, 0, 0))
 	if player_walker != null:

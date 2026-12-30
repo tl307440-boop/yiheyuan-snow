@@ -63,6 +63,12 @@ var _skate_air_blend: float = 0.0
 var _skate_slip: float = 0.0
 var _skate_ang_vel: float = 0.0
 var _skate_vel_y: float = 0.0
+var _skate_grind: bool = false
+var _skate_grind_blend: float = 0.0
+var _skate_grab: float = 0.0
+var _skate_grab_blend: float = 0.0
+var _skate_trick_name: String = ""
+var _skate_trick_u: float = 0.0
 var _sit_look_cooldown: float = 4.5
 var _seat_plane_active: bool = false
 var _seat_plane_y: float = 0.6575
@@ -123,6 +129,15 @@ func set_motion_state(state_name: String, skate_data: Dictionary = {}) -> void:
 		_skate_slip = float(skate_data.get("slip", 0.0))
 		_skate_ang_vel = float(skate_data.get("ang_vel", 0.0))
 		_skate_vel_y = float(skate_data.get("vy", 0.0))
+		_skate_grind = bool(skate_data.get("grind", false))
+		_skate_grab = clampf(float(skate_data.get("grab", 0.0)), 0.0, 1.0)
+		_skate_trick_name = String(skate_data.get("trick", ""))
+		_skate_trick_u = clampf(float(skate_data.get("trick_u", 0.0)), 0.0, 1.0)
+	elif state_name != "skate":
+		_skate_grind = false
+		_skate_grab = 0.0
+		_skate_trick_name = ""
+		_skate_trick_u = 0.0
 
 
 func trigger_skate_action(action_name: String) -> void:
@@ -139,8 +154,18 @@ func trigger_skate_action(action_name: String) -> void:
 			tree.set("parameters/Skate/LandOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 		"ollie":
 			tree.set("parameters/Skate/OllieOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+		"double_jump":
+			tree.set("parameters/Skate/DoubleJumpOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 		"dismount":
 			tree.set("parameters/Skate/DismountOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+
+
+func set_particles_frozen(frozen: bool) -> void:
+	var spd := 0.0 if frozen else 1.0
+	if breath != null and is_instance_valid(breath):
+		breath.speed_scale = spd
+	if step_puff != null and is_instance_valid(step_puff):
+		step_puff.speed_scale = spd
 
 
 func trigger_sit_enter() -> void:
@@ -198,6 +223,13 @@ func update_motion(dt: float, planar_speed: float, seated_weight: float) -> void
 	sitting = seated_weight
 	_look_cooldown = maxf(0.0, _look_cooldown - dt)
 	_skate_weight = lerpf(_skate_weight, 1.0 if motion_state == "skate" else 0.0, 1.0 - exp(-10.0 * dt))
+	if _lantern_gesture_t >= 0.0:
+		if sitting < 0.2:
+			_lantern_gesture_t = -1.0
+		else:
+			_lantern_gesture_t += dt
+			if _lantern_gesture_t >= LANTERN_GESTURE_DUR:
+				_lantern_gesture_t = -1.0
 
 	var target_state := motion_state
 	if target_state == "skate" and not _has_extras_skate:
@@ -241,9 +273,13 @@ func update_motion(dt: float, planar_speed: float, seated_weight: float) -> void
 		var carve_pos := clampf(_skate_lean, -1.0, 1.0)
 		var spd_pos := clampf(_skate_speed_norm, 0.0, 1.0)
 		_skate_air_blend = lerpf(_skate_air_blend, 1.0 if (_skate_air and motion_state == "skate") else 0.0, 1.0 - exp(-12.0 * dt))
+		_skate_grind_blend = lerpf(_skate_grind_blend, 1.0 if (_skate_grind and motion_state == "skate") else 0.0, 1.0 - exp(-15.0 * dt))
+		_skate_grab_blend = lerpf(_skate_grab_blend, _skate_grab if motion_state == "skate" else 0.0, 1.0 - exp(-16.0 * dt))
 		tree.set("parameters/Skate/GroundSpace/blend_position", Vector2(carve_pos, spd_pos))
 		tree.set("parameters/Skate/BrakeBlend/blend_amount", clampf(_skate_brake, 0.0, 1.0))
 		tree.set("parameters/Skate/AirBlend/blend_amount", clampf(_skate_air_blend, 0.0, 1.0))
+		tree.set("parameters/Skate/GrindBlend/blend_amount", clampf(_skate_grind_blend, 0.0, 1.0))
+		tree.set("parameters/Skate/GrabBlend/blend_amount", clampf(_skate_grab_blend, 0.0, 1.0))
 
 	if _has_extras_sit:
 		if motion_state == "sit" and sitting > 0.75:
@@ -292,15 +328,16 @@ func _load_extras_library() -> void:
 		return
 
 	var extras_root: Node = null
-	if ResourceLoader.exists(EXTRAS_GLB_PATH):
+	var abs_glb := ProjectSettings.globalize_path(EXTRAS_GLB_PATH)
+	if FileAccess.file_exists(abs_glb):
+		var gltf := GLTFDocument.new()
+		var state := GLTFState.new()
+		if gltf.append_from_file(abs_glb, state) == OK:
+			extras_root = gltf.generate_scene(state)
+	if extras_root == null and ResourceLoader.exists(EXTRAS_GLB_PATH):
 		var packed := ResourceLoader.load(EXTRAS_GLB_PATH) as PackedScene
 		if packed != null:
 			extras_root = packed.instantiate()
-	elif FileAccess.file_exists(ProjectSettings.globalize_path(EXTRAS_GLB_PATH)):
-		var gltf := GLTFDocument.new()
-		var state := GLTFState.new()
-		if gltf.append_from_file(ProjectSettings.globalize_path(EXTRAS_GLB_PATH), state) == OK:
-			extras_root = gltf.generate_scene(state)
 
 	if extras_root == null:
 		return
@@ -334,7 +371,8 @@ func _load_extras_library() -> void:
 		var dup := orig.duplicate(true) as Animation
 		for t in range(dup.get_track_count() - 1, -1, -1):
 			var tp := String(dup.track_get_path(t))
-			var sub := tp.get_slice(":", 1) if tp.contains(":") else ""
+			var colon_idx := tp.find(":")
+			var sub := tp.substr(colon_idx + 1) if colon_idx >= 0 else ""
 			var suffix := sub.to_lower().replace("mixamorig:", "").replace("mixamorig_", "")
 			var resolved := _find_bone_name_by_suffix(suffix)
 			if resolved.is_empty() and not sub.is_empty() and ids.has(sub):
@@ -361,7 +399,7 @@ func _configure_loop_modes() -> void:
 		if anim == null:
 			continue
 		var low := String(anim_name).to_lower()
-		if low.contains("look") or low.ends_with("mount") or low.ends_with("push") or low.ends_with("land") or low.ends_with("ollie") or low.ends_with("enter") or low.ends_with("exit"):
+		if low.contains("look") or low.ends_with("mount") or low.ends_with("push") or low.ends_with("land") or low.ends_with("ollie") or low.contains("doublejump") or low.ends_with("enter") or low.ends_with("exit"):
 			anim.loop_mode = Animation.LOOP_NONE
 		else:
 			anim.loop_mode = Animation.LOOP_LINEAR
@@ -444,6 +482,16 @@ func _setup_tree(player: AnimationPlayer) -> void:
 		var air_blend := AnimationNodeBlend2.new()
 		air_blend.sync = false
 
+		var grind_anim := AnimationNodeAnimation.new()
+		grind_anim.animation = _resolve_anim_name(["extras/Skate_Grind_Balance", "extras/Skate_Idle"])
+		var grind_blend := AnimationNodeBlend2.new()
+		grind_blend.sync = false
+
+		var grab_anim := AnimationNodeAnimation.new()
+		grab_anim.animation = _resolve_anim_name(["extras/Skate_Grab_Indy", "extras/Skate_Air_Float", "extras/Skate_Idle"])
+		var grab_blend := AnimationNodeBlend2.new()
+		grab_blend.sync = false
+
 		var push_anim := AnimationNodeAnimation.new()
 		push_anim.animation = "extras/Skate_Push"
 		var push_os := AnimationNodeOneShot.new()
@@ -468,6 +516,14 @@ func _setup_tree(player: AnimationPlayer) -> void:
 		ollie_os.autorestart = false
 		ollie_os.mix_mode = AnimationNodeOneShot.MIX_MODE_BLEND
 
+		var djump_anim := AnimationNodeAnimation.new()
+		djump_anim.animation = _resolve_anim_name(["extras/Skate_DoubleJump", "extras/Skate_Ollie", "extras/Skate_Air_Float"])
+		var djump_os := AnimationNodeOneShot.new()
+		djump_os.fadein_time = 0.05
+		djump_os.fadeout_time = 0.16
+		djump_os.autorestart = false
+		djump_os.mix_mode = AnimationNodeOneShot.MIX_MODE_BLEND
+
 		var mount_anim := AnimationNodeAnimation.new()
 		mount_anim.animation = "extras/Skate_Mount"
 		var mount_os := AnimationNodeOneShot.new()
@@ -484,21 +540,27 @@ func _setup_tree(player: AnimationPlayer) -> void:
 		dismount_os.autorestart = false
 		dismount_os.mix_mode = AnimationNodeOneShot.MIX_MODE_BLEND
 
-		skate_bt.add_node("GroundSpace", ground_space, Vector2(-780, 0))
-		skate_bt.add_node("PushAnim", push_anim, Vector2(-780, 180))
-		skate_bt.add_node("PushOneShot", push_os, Vector2(-560, 20))
-		skate_bt.add_node("BrakeAnim", brake_anim, Vector2(-560, 200))
-		skate_bt.add_node("BrakeBlend", brake_blend, Vector2(-360, 40))
-		skate_bt.add_node("AirAnim", air_anim, Vector2(-360, 220))
-		skate_bt.add_node("AirBlend", air_blend, Vector2(-160, 50))
-		skate_bt.add_node("LandAnim", land_anim, Vector2(-160, 230))
-		skate_bt.add_node("LandOneShot", land_os, Vector2(20, 60))
-		skate_bt.add_node("OllieAnim", ollie_anim, Vector2(20, 240))
-		skate_bt.add_node("OllieOneShot", ollie_os, Vector2(200, 70))
-		skate_bt.add_node("MountAnim", mount_anim, Vector2(200, 250))
-		skate_bt.add_node("MountOneShot", mount_os, Vector2(380, 80))
-		skate_bt.add_node("DismountAnim", dismount_anim, Vector2(380, 260))
-		skate_bt.add_node("DismountOneShot", dismount_os, Vector2(560, 90))
+		skate_bt.add_node("GroundSpace", ground_space, Vector2(-1060, 0))
+		skate_bt.add_node("PushAnim", push_anim, Vector2(-1060, 180))
+		skate_bt.add_node("PushOneShot", push_os, Vector2(-840, 20))
+		skate_bt.add_node("BrakeAnim", brake_anim, Vector2(-840, 200))
+		skate_bt.add_node("BrakeBlend", brake_blend, Vector2(-640, 40))
+		skate_bt.add_node("AirAnim", air_anim, Vector2(-640, 220))
+		skate_bt.add_node("AirBlend", air_blend, Vector2(-440, 50))
+		skate_bt.add_node("GrindAnim", grind_anim, Vector2(-440, 230))
+		skate_bt.add_node("GrindBlend", grind_blend, Vector2(-240, 55))
+		skate_bt.add_node("GrabAnim", grab_anim, Vector2(-240, 235))
+		skate_bt.add_node("GrabBlend", grab_blend, Vector2(-40, 60))
+		skate_bt.add_node("LandAnim", land_anim, Vector2(-40, 240))
+		skate_bt.add_node("LandOneShot", land_os, Vector2(140, 65))
+		skate_bt.add_node("OllieAnim", ollie_anim, Vector2(140, 245))
+		skate_bt.add_node("OllieOneShot", ollie_os, Vector2(320, 75))
+		skate_bt.add_node("DoubleJumpAnim", djump_anim, Vector2(320, 250))
+		skate_bt.add_node("DoubleJumpOneShot", djump_os, Vector2(500, 80))
+		skate_bt.add_node("MountAnim", mount_anim, Vector2(500, 255))
+		skate_bt.add_node("MountOneShot", mount_os, Vector2(680, 90))
+		skate_bt.add_node("DismountAnim", dismount_anim, Vector2(680, 265))
+		skate_bt.add_node("DismountOneShot", dismount_os, Vector2(860, 100))
 
 		skate_bt.connect_node("PushOneShot", 0, "GroundSpace")
 		skate_bt.connect_node("PushOneShot", 1, "PushAnim")
@@ -506,11 +568,17 @@ func _setup_tree(player: AnimationPlayer) -> void:
 		skate_bt.connect_node("BrakeBlend", 1, "BrakeAnim")
 		skate_bt.connect_node("AirBlend", 0, "BrakeBlend")
 		skate_bt.connect_node("AirBlend", 1, "AirAnim")
-		skate_bt.connect_node("LandOneShot", 0, "AirBlend")
+		skate_bt.connect_node("GrindBlend", 0, "AirBlend")
+		skate_bt.connect_node("GrindBlend", 1, "GrindAnim")
+		skate_bt.connect_node("LandOneShot", 0, "GrindBlend")
 		skate_bt.connect_node("LandOneShot", 1, "LandAnim")
 		skate_bt.connect_node("OllieOneShot", 0, "LandOneShot")
 		skate_bt.connect_node("OllieOneShot", 1, "OllieAnim")
-		skate_bt.connect_node("MountOneShot", 0, "OllieOneShot")
+		skate_bt.connect_node("DoubleJumpOneShot", 0, "OllieOneShot")
+		skate_bt.connect_node("DoubleJumpOneShot", 1, "DoubleJumpAnim")
+		skate_bt.connect_node("GrabBlend", 0, "DoubleJumpOneShot")
+		skate_bt.connect_node("GrabBlend", 1, "GrabAnim")
+		skate_bt.connect_node("MountOneShot", 0, "GrabBlend")
 		skate_bt.connect_node("MountOneShot", 1, "MountAnim")
 		skate_bt.connect_node("DismountOneShot", 0, "MountOneShot")
 		skate_bt.connect_node("DismountOneShot", 1, "DismountAnim")
@@ -664,8 +732,9 @@ func _update_springs(dt: float) -> void:
 	var centrifugal_x := clampf(_skate_ang_vel * 0.11, -0.24, 0.24) * skate_w
 
 	var drag_boost := 1.0 + 0.55 * skate_w
+	var spin_sway := sin(_skate_trick_u * TAU) * 0.24 if (_skate_trick_name == "spin_360" and _skate_air) else 0.0
 	var trail_back := clampf((wind_local.z * 0.16 * drag_boost + dyn_ratio * 0.28 + up_airflow * 0.35 - accel_local.z * 0.022) * (1.0 - 0.55 * sit_w), -0.18, 0.58)
-	var side_sway := clampf(wind_local.x * 0.16 * drag_boost + turn_rate * 0.10 + centrifugal_x - _skate_lean * 0.10 * skate_w - accel_local.x * 0.02, -0.44, 0.44)
+	var side_sway := clampf(wind_local.x * 0.16 * drag_boost + turn_rate * 0.10 + centrifugal_x + spin_sway - _skate_lean * 0.10 * skate_w - accel_local.x * 0.02, -0.52, 0.52)
 
 	# Analytical body spheres (head/cheeks/shoulders/chest) keep twin-tails & ribbons out of face and fur cape
 	var body_spheres := _build_upper_body_spheres()
@@ -702,8 +771,9 @@ func _update_springs(dt: float) -> void:
 		var back_billow := maxf(0.0, dir2.y) * (run_ratio * 0.12 + skate_spd_ratio * 0.06)
 		var phase_ripple := sin(elapsed * (6.8 + dyn_ratio * 5.0) + atan2(dir2.x, dir2.y) * 2.0) * (0.025 + dyn_ratio * 0.055)
 		var front_crouch_guard := crouch_w * (0.14 if dir2.y < -0.35 else (0.07 if absf(dir2.x) > 0.55 else 0.0))
-		var min_flare := (0.05 if skate_w > 0.2 else -0.03) + front_crouch_guard * 0.65
-		var flare := clampf(base_flare + back_billow + wind_push + phase_ripple + front_crouch_guard, min_flare, 0.38)
+		var grab_guard := _skate_grab_blend * (0.34 if dir2.y < -0.25 else (0.22 if absf(dir2.x) > 0.45 else 0.08))
+		var min_flare := (0.05 if skate_w > 0.2 else -0.03) + front_crouch_guard * 0.65 + grab_guard * 0.80
+		var flare := clampf(base_flare + back_billow + wind_push + phase_ripple + front_crouch_guard + grab_guard, min_flare, 0.72 if _skate_grab_blend > 0.1 else 0.38)
 
 		if sit_w > 0.01:
 			var sit_flare := 0.34
@@ -889,15 +959,90 @@ func _process_modification_with_delta(_delta: float) -> void:
 			if not spine1_b.is_empty():
 				_rotate(spine1_b, Vector3(0.0, slip_twist * 0.55, 0.0))
 
+		if _skate_grind_blend > 0.05:
+			var arm_tilt := clampf(_skate_lean, -1.0, 1.0) * 0.18 * _skate_grind_blend
+			var l_arm_g := _find_bone_name_by_suffix("leftarm")
+			var r_arm_g := _find_bone_name_by_suffix("rightarm")
+			if not l_arm_g.is_empty():
+				_rotate(l_arm_g, Vector3(0.0, 0.0, arm_tilt))
+			if not r_arm_g.is_empty():
+				_rotate(r_arm_g, Vector3(0.0, 0.0, -arm_tilt))
+			var neck_g := _find_bone_name_by_suffix("neck")
+			if not neck_g.is_empty():
+				_rotate(neck_g, Vector3(0.0, 0.14 * _skate_grind_blend, 0.0))
+
+		if _skate_trick_name == "spin_360" and _skate_air:
+			var spin_env := sin(_skate_trick_u * PI)
+			var spine2_s := _find_bone_name_by_suffix("spine2")
+			if not spine2_s.is_empty():
+				_rotate(spine2_s, Vector3(0.0, spin_env * 0.22, 0.0))
+			var l_fore_s := _find_bone_name_by_suffix("leftforearm")
+			var r_fore_s := _find_bone_name_by_suffix("rightforearm")
+			if not l_fore_s.is_empty():
+				_rotate(l_fore_s, Vector3(spin_env * 0.32, 0.0, 0.0))
+			if not r_fore_s.is_empty():
+				_rotate(r_fore_s, Vector3(spin_env * 0.32, 0.0, 0.0))
+
 	# Fallback procedural seated posture ONLY if external Sit_* animation library is missing
 	if sitting > 0.005 and not _has_extras_sit:
 		_apply_seated_pose(sitting)
+
+	# P2: Natural seated two-hand sky-lantern cradle -> release -> gaze additive gesture
+	if sitting > 0.45 and _lantern_gesture_t >= 0.0:
+		var u := clampf(_lantern_gesture_t / LANTERN_GESTURE_DUR, 0.0, 1.0)
+		var lift_env := smoothstep(0.0, 0.24, u) * (1.0 - smoothstep(0.76, 1.0, u))
+		var release_env := smoothstep(0.28, 0.62, u) * (1.0 - smoothstep(0.80, 1.0, u))
+		var l_arm_l := _find_bone_name_by_suffix("leftarm")
+		var r_arm_l := _find_bone_name_by_suffix("rightarm")
+		var l_fore_l := _find_bone_name_by_suffix("leftforearm")
+		var r_fore_l := _find_bone_name_by_suffix("rightforearm")
+		var neck_l := _find_bone_name_by_suffix("neck")
+		var head_l := _find_bone_name_by_suffix("head")
+		var arm_pitch := lift_env * 0.68 + release_env * 0.36
+		var fore_pitch := lift_env * 0.44 - release_env * 0.18
+		if not l_arm_l.is_empty():
+			_rotate(l_arm_l, Vector3(arm_pitch, -0.22 * lift_env, 0.0))
+		if not r_arm_l.is_empty():
+			_rotate(r_arm_l, Vector3(arm_pitch, 0.22 * lift_env, 0.0))
+		if not l_fore_l.is_empty():
+			_rotate(l_fore_l, Vector3(fore_pitch, -0.28 * lift_env, 0.0))
+		if not r_fore_l.is_empty():
+			_rotate(r_fore_l, Vector3(fore_pitch, 0.28 * lift_env, 0.0))
+		if not neck_l.is_empty():
+			_rotate(neck_l, Vector3(release_env * 0.10, 0.0, 0.0))
+		if not head_l.is_empty():
+			_rotate(head_l, Vector3(release_env * 0.16, 0.0, 0.0))
 
 	for key in spring_angles:
 		_rotate(String(key), spring_angles[key])
 
 	if breath != null and breath.emitting and _mouth_bone_id >= 0:
 		breath.position = rig.get_bone_global_pose(_mouth_bone_id) * _mouth_local_offset
+
+
+var _lantern_gesture_t: float = -1.0
+const LANTERN_GESTURE_DUR := 2.4
+
+
+func trigger_lantern_release() -> void:
+	_lantern_gesture_t = 0.0
+
+
+func is_releasing_lantern() -> bool:
+	return _lantern_gesture_t >= 0.0
+
+
+func get_palm_release_world_pos() -> Vector3:
+	if rig == null:
+		return Vector3.ZERO
+	var l_hand := _find_bone_by_suffix("lefthand")
+	var r_hand := _find_bone_by_suffix("righthand")
+	var fwd := (rig.global_basis * Vector3(0.0, 0.0, -1.0)).normalized()
+	if l_hand >= 0 and r_hand >= 0:
+		var pl := rig.global_transform * rig.get_bone_global_pose(l_hand).origin
+		var pr := rig.global_transform * rig.get_bone_global_pose(r_hand).origin
+		return (pl + pr) * 0.5 + Vector3(0.0, 0.18, 0.0) + fwd * 0.26
+	return rig.global_position + Vector3(0.0, 1.05, 0.0) + fwd * 0.42
 
 
 func _apply_seated_pose(w: float) -> void:

@@ -87,6 +87,8 @@ var _trick_camera: bool = false
 var _trick_restore_first_person: bool = false
 var _trick_restore_timer: SceneTreeTimer
 var _land_shake: float = 0.0
+var _land_fov_kick: float = 0.0
+var _saved_photo_velocity: Vector3 = Vector3.ZERO
 var _visual_world_y: float = 0.0
 var _visual_world_y_init: bool = false
 var _visual_roll: float = 0.0
@@ -95,6 +97,20 @@ var _visual_slope_pitch: float = 0.0
 var _smooth_cam_y: float = 0.0
 var _smooth_cam_y_init: bool = false
 var _char_fill_light: DirectionalLight3D
+var _scene_local_lamps: Array[OmniLight3D] = []
+var _lamps_collected: bool = false
+var _last_dom_light_dir: Vector3 = Vector3(-0.66, 0.34, 0.67)
+var _last_active_shadow_lamps: Array[Dictionary] = []
+var _shadow_lamp_refs: Array[OmniLight3D] = []
+var _lamp_scan_accum: float = 99.0
+var _last_lamp_night_f: float = -1.0
+var _cached_lamp_info: Dictionary = {
+	"has_lamp": false,
+	"lamp_pos": Vector3(0.0, -100.0, 0.0),
+	"lamp_dist": 999.0,
+	"lamp_color": Color(1.0, 0.78, 0.42),
+	"lamp_energy": 0.0,
+}
 var _lolita_shader_mats: Array[ShaderMaterial] = []
 var _atmosphere_ctrl: AtmosphereController
 var _head_meshes: Array[MeshInstance3D] = []
@@ -216,6 +232,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if _photo_mode_override:
+		_update_character_lighting(delta)
+		return
 	if not is_movement_enabled:
 		velocity.x = lerpf(velocity.x, 0.0, minf(1.0, move_decel * delta))
 		velocity.z = lerpf(velocity.z, 0.0, minf(1.0, move_decel * delta))
@@ -283,7 +302,22 @@ func set_third_person(enabled: bool) -> void:
 
 
 func set_photo_mode_active(active: bool) -> void:
+	if _photo_mode_override == active:
+		return
 	_photo_mode_override = active
+	if active:
+		_saved_photo_velocity = velocity
+		if _skate != null:
+			_skate.set_particles_frozen(true)
+		if lolita_motion != null:
+			lolita_motion.set_particles_frozen(true)
+	else:
+		if _skate != null:
+			if _skate.is_skating():
+				velocity = _saved_photo_velocity
+			_skate.set_particles_frozen(false)
+		if lolita_motion != null:
+			lolita_motion.set_particles_frozen(false)
 	if active and _character_is_placeholder and _character_glb_exists():
 		_load_character_visual()
 	_update_character_visibility()
@@ -377,11 +411,15 @@ func apply_land_shake() -> void:
 	_land_shake = 0.16
 
 
+func trigger_landing_fov_kick(deg: float = 4.5) -> void:
+	_land_fov_kick = maxf(_land_fov_kick, deg)
+
+
 func _restore_first_person_after_trick() -> void:
 	_trick_restore_timer = null
 	if _trick_camera or is_third_person or _photo_mode_override:
 		return
-	if _skate != null and _skate.is_airborne():
+	if _skate != null and (_skate.is_airborne() or _skate.is_grinding()):
 		return
 	_tween_spring_length(0.0, 0.22)
 	_spring_target = 0.0
@@ -803,7 +841,10 @@ func _update_visual_decouple(delta: float) -> void:
 	var y_rate := 28.0 if air else 20.0
 	_visual_world_y = lerpf(_visual_world_y, global_position.y, 1.0 - exp(-y_rate * delta))
 
-	var board_local_yaw := wrapf(_skate.heading_yaw + _skate.get_brake_yaw_visual() - rotation.y, -PI, PI)
+	var board_local_yaw := wrapf(
+		_skate.heading_yaw + _skate.get_brake_yaw_visual() + _skate.get_air_spin_yaw() + _skate.get_grind_board_yaw() - rotation.y,
+		-PI, PI
+	)
 	var target_slope_pitch := 0.0
 	var target_slope_lift := 0.0
 	if not air and _skate.sub_state != SkateStateModule.SubState.SKATE_GRIND and is_on_floor():
@@ -984,8 +1025,122 @@ func _ensure_character_front_light() -> void:
 	_char_fill_light.light_cull_mask = 2
 	_char_fill_light.shadow_enabled = false
 	_char_fill_light.sky_mode = DirectionalLight3D.SKY_MODE_LIGHT_ONLY
-	_char_fill_light.light_energy = 0.26
-	_char_fill_light.light_color = Color(1.0, 0.96, 0.93)
+	_char_fill_light.light_energy = 0.07
+	_char_fill_light.light_color = Color(0.92, 0.94, 0.98)
+
+
+func _collect_local_lamps() -> void:
+	_scene_local_lamps.clear()
+	var root := get_tree().current_scene
+	if root == null:
+		return
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is OmniLight3D:
+			var lname := String(n.name)
+			if lname == "PierLanternLight" or lname == "LanternOmniLight":
+				_scene_local_lamps.append(n as OmniLight3D)
+		for child in n.get_children():
+			stack.append(child)
+	_lamps_collected = true
+
+
+func _update_local_lamp_shadows(night_f: float, delta: float) -> Dictionary:
+	var need_scan := (not _lamps_collected) or (absf(night_f - _last_lamp_night_f) > 0.05)
+	_lamp_scan_accum += maxf(delta, 0.0)
+	if not need_scan and _lamp_scan_accum < 0.12:
+		return _cached_lamp_info
+	_lamp_scan_accum = 0.0
+	_last_lamp_night_f = night_f
+
+	if not _lamps_collected:
+		_collect_local_lamps()
+
+	var active: Array[Dictionary] = []
+	var player_pos := global_position + Vector3(0.0, 1.1, 0.0)
+	for l in _scene_local_lamps:
+		if l == null or not is_instance_valid(l):
+			continue
+		if l.visible and l.light_energy > 0.25:
+			var d := l.global_position.distance_to(player_pos)
+			if d < 18.0:
+				active.append({"light": l, "dist": d})
+
+	active.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["dist"]) < float(b["dist"])
+	)
+
+	# Keep only the closest 1 active lamp using Dual-Paraboloid (2 passes vs Cube 6 passes).
+	# Preserve Vulkan shadow cache: only toggle lamps entering or leaving the active set!
+	var new_refs: Array[OmniLight3D] = []
+	_last_active_shadow_lamps.clear()
+	var keep := mini(1, active.size())
+	for i in range(keep):
+		var lamp: OmniLight3D = active[i]["light"]
+		new_refs.append(lamp)
+		_last_active_shadow_lamps.append({
+			"name": String(lamp.name),
+			"pos": lamp.global_position,
+			"dist": float(active[i]["dist"]),
+			"energy": lamp.light_energy,
+		})
+
+	for old_l in _shadow_lamp_refs:
+		if old_l != null and is_instance_valid(old_l) and not new_refs.has(old_l):
+			old_l.shadow_enabled = false
+
+	for new_l in new_refs:
+		if not new_l.shadow_enabled or new_l.omni_shadow_mode != OmniLight3D.SHADOW_DUAL_PARABOLOID:
+			new_l.omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID
+			new_l.shadow_bias = 0.05
+			new_l.shadow_normal_bias = 1.6
+			new_l.shadow_blur = 2.0
+			new_l.shadow_enabled = true
+
+	_shadow_lamp_refs = new_refs
+
+	var closest_info := {
+		"has_lamp": not active.is_empty(),
+		"lamp_pos": Vector3(0.0, -100.0, 0.0),
+		"lamp_dist": 999.0,
+		"lamp_color": Color(1.0, 0.78, 0.42),
+		"lamp_energy": 0.0,
+	}
+	if not active.is_empty():
+		var cl: OmniLight3D = active[0]["light"]
+		var cd := float(active[0]["dist"])
+		var fade := 1.0 - smoothstep(3.0, 16.0, cd)
+		closest_info["lamp_pos"] = cl.global_position
+		closest_info["lamp_dist"] = cd
+		closest_info["lamp_color"] = cl.light_color
+		closest_info["lamp_energy"] = cl.light_energy
+		RenderingServer.global_shader_parameter_set("local_lamp_pos", cl.global_position)
+		RenderingServer.global_shader_parameter_set("local_lamp_energy", cl.light_energy * fade)
+	else:
+		RenderingServer.global_shader_parameter_set("local_lamp_pos", Vector3(0.0, -100.0, 0.0))
+		RenderingServer.global_shader_parameter_set("local_lamp_energy", 0.0)
+
+	if _atmosphere_ctrl != null:
+		var relief := 0.0
+		if night_f > 0.40 and bool(closest_info["has_lamp"]) and float(closest_info["lamp_dist"]) < 11.0:
+			var dist := float(closest_info["lamp_dist"])
+			var en := float(closest_info["lamp_energy"])
+			relief = clampf((1.0 - dist / 11.0) * minf(en, 1.6) / 1.2, 0.0, 1.0) * night_f
+		_atmosphere_ctrl.set_local_lamp_shadow_relief(relief)
+
+	_cached_lamp_info = closest_info
+	return closest_info
+
+
+func get_character_lighting_debug() -> Dictionary:
+	var sun_l := _atmosphere_ctrl.get_node_or_null("SunLight") as DirectionalLight3D if _atmosphere_ctrl != null else null
+	return {
+		"dominant_light_dir": _last_dom_light_dir,
+		"fill_forward": -_char_fill_light.global_basis.z if _char_fill_light != null else Vector3.ZERO,
+		"active_shadow_lamps": _last_active_shadow_lamps.duplicate(true),
+		"sun_shadow_opacity": sun_l.shadow_opacity if sun_l != null else -1.0,
+	}
 
 
 func _update_character_lighting(delta: float) -> void:
@@ -994,35 +1149,43 @@ func _update_character_lighting(delta: float) -> void:
 	if _atmosphere_ctrl == null or not is_instance_valid(_atmosphere_ctrl):
 		_atmosphere_ctrl = get_tree().get_first_node_in_group("atmosphere_controller") as AtmosphereController
 
-	var face_fwd := -global_basis.z
-	if _character_root != null and is_instance_valid(_character_root):
-		face_fwd = -_character_root.global_basis.z
-		if _skate != null and _skate.is_skating() and _visual_decouple_root != null:
-			face_fwd = face_fwd.lerp(-_visual_decouple_root.global_basis.z, 0.60)
-	face_fwd.y = 0.0
-	if face_fwd.length_squared() < 0.0001:
-		face_fwd = Vector3(0.0, 0.0, -1.0)
-	else:
-		face_fwd = face_fwd.normalized()
-
-	var light_travel := (-face_fwd + Vector3(0.0, -0.24, 0.0)).normalized()
-	_char_fill_light.look_at(_char_fill_light.global_position + light_travel, Vector3.UP)
-
 	var night_f := 0.0
 	var preset_idx := 0
+	var sun_dir_to_sky := Vector3(-0.66, 0.34, 0.67).normalized()
 	if _atmosphere_ctrl != null:
 		night_f = _atmosphere_ctrl.get_night_factor()
 		preset_idx = _atmosphere_ctrl.current_preset_index
-	var target_col := Color(1.0, 0.96, 0.93)
-	var target_e := 0.26
-	if preset_idx == 1 or (night_f > 0.05 and night_f < 0.65):
+		sun_dir_to_sky = _atmosphere_ctrl.get_sun_direction()
+
+	var lamp_info := _update_local_lamp_shadows(night_f, delta)
+
+	# Drive character bounce fill strictly from the real world dominant light source (never mouse/camera yaw)
+	var dom_to_light := sun_dir_to_sky
+	var lamp_dominates := night_f > 0.35 and bool(lamp_info["has_lamp"]) and float(lamp_info["lamp_dist"]) < 12.0
+	if lamp_dominates:
+		var lpos: Vector3 = lamp_info["lamp_pos"]
+		var to_lamp := lpos - (global_position + Vector3(0.0, 1.1, 0.0))
+		if to_lamp.length_squared() > 0.0001:
+			dom_to_light = to_lamp.normalized()
+	_last_dom_light_dir = dom_to_light
+
+	var travel := -dom_to_light
+	var up_ref := Vector3.UP if absf(travel.y) < 0.96 else Vector3.RIGHT
+	_char_fill_light.look_at(_char_fill_light.global_position + travel, up_ref)
+
+	var target_col := Color(0.95, 0.96, 1.0)
+	var target_e := 0.07
+	if lamp_dominates:
+		target_col = (lamp_info["lamp_color"] as Color).lerp(Color(1.0, 0.90, 0.76), 0.30)
+		target_e = 0.08
+	elif preset_idx == 1 or (night_f > 0.05 and night_f < 0.65):
 		var b_w := clampf(night_f / 0.34, 0.0, 1.0)
-		target_col = Color(1.0, 0.96, 0.93).lerp(Color(0.88, 0.92, 1.0), b_w)
-		target_e = lerpf(0.26, 0.22, b_w)
+		target_col = Color(0.95, 0.96, 1.0).lerp(Color(0.84, 0.90, 1.0), b_w)
+		target_e = lerpf(0.07, 0.06, b_w)
 	elif night_f >= 0.65:
 		var n_w := clampf((night_f - 0.65) / 0.35, 0.0, 1.0)
-		target_col = Color(0.88, 0.92, 1.0).lerp(Color(1.0, 0.88, 0.74), n_w)
-		target_e = lerpf(0.22, 0.32, n_w)
+		target_col = Color(0.84, 0.90, 1.0).lerp(Color(0.90, 0.92, 0.98), n_w)
+		target_e = lerpf(0.06, 0.08, n_w)
 	var w := 1.0 - exp(-8.0 * maxf(delta, 0.005))
 	_char_fill_light.light_color = _char_fill_light.light_color.lerp(target_col, w)
 	_char_fill_light.light_energy = lerpf(_char_fill_light.light_energy, target_e, w)
@@ -1494,7 +1657,11 @@ func _update_character_animation(planar_speed: float, delta: float) -> void:
 			var sk := _skate.get_pose_state()
 			lolita_motion.set_motion_state("skate", sk)
 			gait_speed = float(sk.get("speed", 0.0))
-			if bool(sk.get("air", false)):
+			if bool(sk.get("grind", false)):
+				_current_anim = "Skate_Grind_Balance"
+			elif float(sk.get("grab", 0.0)) > 0.35:
+				_current_anim = "Skate_Grab_Indy"
+			elif bool(sk.get("air", false)):
 				_current_anim = "Skate_Air"
 			elif bool(sk.get("braking", false)):
 				_current_anim = "Skate_Brake"
@@ -1697,8 +1864,14 @@ func _set_mesh_layers(node: Node, layers: int) -> void:
 func _skate_shoulder_offset() -> float:
 	if _skate != null and _skate.is_skating():
 		if bool(_skate.get_pose_state().get("grind", false)):
-			# Rails sit against the embankment; keep the lens on the ice side.
-			return -1.18
+			var open_w := _skate.get_grind_open_side()
+			var side_sign := -1.0
+			if open_w.length_squared() > 0.01:
+				var cam_right := Basis(Vector3.UP, _current_yaw).x
+				var dot_r := open_w.dot(cam_right)
+				if absf(dot_r) > 0.05:
+					side_sign = 1.0 if dot_r > 0.0 else -1.0
+			return side_sign * 1.18
 		return 0.72
 	return third_person_shoulder_offset
 
@@ -1749,7 +1922,8 @@ func _update_camera_feel(delta: float) -> void:
 	elif is_third_person and not _photo_mode_override and not _trick_camera:
 		_spring_target = _skate_arm_length()
 		_tp_target_arm_len = _skate_arm_length()
-	_camera.fov = lerpf(_camera.fov, _fov_target, 1.0 - exp(-7.5 * delta))
+	_land_fov_kick = lerpf(_land_fov_kick, 0.0, 1.0 - exp(-7.5 * delta))
+	_camera.fov = lerpf(_camera.fov, _fov_target + _land_fov_kick, 1.0 - exp(-7.5 * delta))
 	if not _smooth_cam_y_init:
 		_smooth_cam_y = global_position.y
 		_smooth_cam_y_init = true

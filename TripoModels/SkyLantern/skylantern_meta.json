@@ -1,0 +1,21 @@
+{
+  "asset": "SkyLantern",
+  "raw_tris": 4466,
+  "final_tris": 2250,
+  "span_xyz_blender": [
+    0.376,
+    0.385,
+    0.481
+  ],
+  "z_range_blender": [
+    0.0,
+    0.481
+  ],
+  "textures": [
+    "SkyLantern_metallic-SkyLantern_roughness:1024x1024",
+    "tripo_image_01a2c50b-3f60-7cf8-9916-c2d1ee9bd472_0_0:1024x1024",
+    "tripo_image_01a2c50b-3f60-7cf8-9916-c2d1ee9bd472_0_3:1024x1024"
+  ],
+  "bytes": 1077544,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\SkyLantern.glb"
+}

@@ -147,20 +147,23 @@ func _build_snow_ground_and_colliders(north_zone: Node3D, south_zone: Node3D) ->
 
 		var mi := MeshInstance3D.new()
 		mi.name = sname
-		mi.mesh = _create_snow_ground_patch(w, d, rng)
+		var spacing := 2.4 if sname == "WestCourtyardSnow" else 0.40
+		mi.mesh = _create_snow_ground_patch(w, d, rng, spacing)
+		if sname == "PromenadeMainSnow":
+			_gen_root.set_meta("snow_cell_spacing", spacing)
 		mi.material_override = snow_mat
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.position = Vector3(cx, ty, cz)
 		target_zone.add_child(mi)
 
-		# Solid foundation backing down to y = -1.35 (casts shadow cleanly onto lake ice!)
+		# Solid foundation backing dropped cleanly below max snow groove depression (-0.085m)
 		var sub := MeshInstance3D.new()
 		sub.name = "%s_Base" % sname
 		var bm := BoxMesh.new()
-		bm.size = Vector3(w - 0.04, 1.32, d - 0.04)
+		bm.size = Vector3(w - 0.04, 1.24, d - 0.04)
 		sub.mesh = bm
 		sub.material_override = earth_mat
-		sub.position = Vector3(cx, ty - 0.69, cz)
+		sub.position = Vector3(cx, ty - 0.73, cz)
 		target_zone.add_child(sub)
 
 		if add_col:
@@ -173,13 +176,13 @@ func _build_snow_ground_and_colliders(north_zone: Node3D, south_zone: Node3D) ->
 			snow_body.add_child(col)
 
 
-static func _create_snow_ground_patch(width: float, depth: float, rng: RandomNumberGenerator) -> ArrayMesh:
+static func _create_snow_ground_patch(width: float, depth: float, rng: RandomNumberGenerator, cell_spacing: float = 0.40) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# Lean subdivision (4x fewer tris than V1 while keeping soft organic snow ripples + crisp Decals!)
-	var sx := clampi(int(ceil(width / 3.2)), 2, 8)
-	var sz := clampi(int(ceil(depth / 4.2)), 2, 16)
+	# Subdivided walkable snow patches (~0.40m spacing) support smooth vertex groove displacement!
+	var sx := clampi(int(ceil(width / cell_spacing)), 2, 56)
+	var sz := clampi(int(ceil(depth / cell_spacing)), 2, 160)
 	var p0_r := rng.randf_range(0.0, TAU)
 	var p1_r := rng.randf_range(0.0, TAU)
 

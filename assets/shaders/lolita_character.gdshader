@@ -18,14 +18,14 @@ uniform float roughness_val : hint_range(0.0, 1.0) = 1.0;
 uniform float metallic_val : hint_range(0.0, 1.0) = 0.0;
 uniform float normal_scale : hint_range(0.0, 2.0) = 0.85;
 
-uniform float wrap_amount : hint_range(0.0, 0.8) = 0.36;
+uniform float wrap_amount : hint_range(0.0, 0.8) = 0.24;
 uniform float shadow_softness : hint_range(0.0, 1.0) = 0.56;
 uniform vec3 shadow_tint : source_color = vec3(0.78, 0.84, 0.96);
 
-uniform float rim_strength : hint_range(0.0, 3.0) = 0.88;
+uniform float rim_strength : hint_range(0.0, 3.0) = 0.54;
 uniform float rim_power : hint_range(1.0, 8.0) = 3.2;
 uniform vec3 rim_tint : source_color = vec3(1.0, 0.95, 0.88);
-uniform float sss_strength : hint_range(0.0, 1.5) = 0.30;
+uniform float sss_strength : hint_range(0.0, 1.5) = 0.22;
 uniform vec3 sss_tint : source_color = vec3(1.0, 0.86, 0.82);
 
 uniform float sit_plane_weight : hint_range(0.0, 1.0) = 0.0;
@@ -95,15 +95,19 @@ void light() {
 	// Note: Godot 4 multiplies DIFFUSE_LIGHT by ALBEDO*(1-METALLIC) automatically after light()
 	DIFFUSE_LIGHT += (ndotl_wrap * soft_att) * lit_tone * LIGHT_COLOR / PI;
 
+	// Gate rim & SSS by real light strength so subtle sky/snow bounce fill never fakes backlight
+	float light_luma = max(LIGHT_COLOR.r, max(LIGHT_COLOR.g, LIGHT_COLOR.b));
+	float real_light_gate = smoothstep(0.14, 0.38, light_luma * max(ATTENUATION, 0.0));
+
 	// Subtle translucent winter SSS for plush cape, fabric & face warmth when backlit/grazed
-	float sss_term = pow(clamp(dot(VIEW, -LIGHT + NORMAL * 0.35), 0.0, 1.0), 3.0) * (0.28 + 0.72 * soft_att);
+	float sss_term = pow(clamp(dot(VIEW, -LIGHT + NORMAL * 0.35), 0.0, 1.0), 3.0) * (0.28 + 0.72 * soft_att) * real_light_gate;
 	DIFFUSE_LIGHT += sss_tint * sss_term * sss_strength * LIGHT_COLOR / PI;
 
 	// True directional backlight / rim contour gated strictly by view-vs-light opposition
 	float back_align = smoothstep(-0.12, 0.76, dot(-VIEW, LIGHT));
 	float fresnel = pow(clamp(1.0 - max(dot(NORMAL, VIEW), 0.0), 0.0, 1.0), rim_power);
 	float up_bias = smoothstep(-0.25, 0.58, NORMAL.y * 0.5 + 0.5);
-	vec3 rim_contrib = mix(vec3(1.0), ALBEDO, 0.32) * rim_tint * fresnel * back_align * up_bias * rim_strength * (0.25 + 0.75 * soft_att);
+	vec3 rim_contrib = mix(vec3(1.0), ALBEDO, 0.32) * rim_tint * fresnel * back_align * up_bias * rim_strength * (0.25 + 0.75 * soft_att) * real_light_gate;
 
 	// Soft matte cloth specular lobe + directional backlight rim into SPECULAR_LIGHT
 	vec3 half_vec = normalize(LIGHT + VIEW);

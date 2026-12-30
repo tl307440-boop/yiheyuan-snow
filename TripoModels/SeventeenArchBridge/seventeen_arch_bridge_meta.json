@@ -1,0 +1,28 @@
+{
+  "asset": "SeventeenArchBridge",
+  "raw_tris": 572792,
+  "yaw_applied_deg": 90.0,
+  "assembled_17": true,
+  "final_tris": 34671,
+  "span_xyz_blender": [
+    148.0,
+    8.4,
+    12.097
+  ],
+  "span_xyz_godot": [
+    148.0,
+    12.097,
+    8.4
+  ],
+  "z_range_blender": [
+    -1.8,
+    10.297
+  ],
+  "textures": [
+    "SeventeenArchBridge_basecolor:2048x2048",
+    "SeventeenArchBridge_normal:2048x2048",
+    "SeventeenArchBridge_rm:2048x2048"
+  ],
+  "bytes": 5989040,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\SeventeenArchBridge.glb"
+}

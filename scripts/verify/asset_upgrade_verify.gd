@@ -70,6 +70,8 @@ func _run() -> void:
 		await _save("baseline_1625_hill_panorama")
 	elif _mode == "b1":
 		await _save("01_b1_1625_hill_panorama")
+	elif _mode == "b2":
+		await _save("01_b2_1625_hill_panorama")
 	else:
 		await _save("01_upgrade_1625_hill_panorama")
 
@@ -91,6 +93,12 @@ func _run() -> void:
 		await _save("02_b1_1941_hill_night")
 		await _run_b1_shots(atmo)
 		print("ASSET_UPGRADE_B1_DONE")
+		quit(0)
+		return
+	elif _mode == "b2":
+		await _save("02_b2_1941_hill_night")
+		await _run_b2_shots(atmo)
+		print("ASSET_UPGRADE_B2_DONE")
 		quit(0)
 		return
 	else:
@@ -205,6 +213,64 @@ func _sample_perf(warmup: int, frames: int) -> Dictionary:
 		"draw_calls": dc_acc / maxi(frames, 1),
 		"prims": pr_acc / maxi(frames, 1),
 	}
+
+
+func _run_b2_shots(atmo: Node) -> void:
+	var hill := _main_scene.get_node_or_null("LongevityHill") as Node3D
+	if hill == null:
+		return
+	var hill_w := hill.global_position
+	var hill_fwd := (hill.global_basis * Vector3(0.0, 0.0, 1.0)).normalized()
+	var hill_right := (hill.global_basis * Vector3(1.0, 0.0, 0.0)).normalized()
+
+	for np in [
+		"PaiyunRoot/PaiyunHallNode",
+		"PaiyunRoot/PaiyunSideHall_0",
+		"PaiyunRoot/ChevronGatePavilionNode",
+		"PedestalRoot/XumizuoBastionNode",
+		"FoxianggeRoot/FoxianggeTower",
+		"WisdomSeaRoot/WisdomSeaNode",
+		"WaterfrontRoot/WfCenterGatehouse",
+	]:
+		var nd := hill.get_node_or_null(np)
+		if nd != null:
+			print("B2_NODE %s tris=%d aabb_h=%.2f" % [np, _count_node_tris(nd), _measure_node_height(nd)])
+	for mmp in ["WaterfrontRoot/WaterfrontCorridor_MM", "PaiyunRoot/PaiyunRedWalls_MM"]:
+		var mmi := hill.get_node_or_null(mmp) as MultiMeshInstance3D
+		if mmi != null and mmi.multimesh != null and mmi.multimesh.mesh != null:
+			print("B2_MM %s instances=%d tris_per_inst=%d" % [
+				mmi.name, mmi.multimesh.instance_count, _count_mesh_tris(mmi.multimesh.mesh)
+			])
+
+	# Shot 03: High-altitude aerial overview replicating User Image 3 (19:41 night)
+	if atmo != null and atmo.has_method("set_preset"):
+		atmo.call("set_preset", 2, true)
+	_aim_cam(hill_w + hill_fwd * 172.0 + hill_right * 18.0 + Vector3(0.0, 108.0, 0.0), hill_w + Vector3(0.0, 22.0, 0.0), 50.0)
+	await _save("03_b2_1941_aerial_overview")
+
+	# Shot 04: Waterfront corridor + 17-Arch Bridge + Islet KuoruPavilion + ice crease check (19:41 night, User Images 1 & 2)
+	_aim_cam(Vector3(16.0, 22.0, -78.0), Vector3(164.0, 18.0, -280.0), 52.0)
+	await _save("04_b2_waterfront_bridge_night")
+
+	# Switch to 16:25 dusk snow for daylight close-ups
+	if atmo != null and atmo.has_method("set_preset"):
+		atmo.call("set_preset", 0, true)
+
+	# Shot 05: Paiyun courtyard close-up (PaiyunHall + side halls + RedWallModule + ChevronGate + Xumizuo)
+	_aim_cam(hill_w + hill_fwd * 116.0 + hill_right * 22.0 + Vector3(0.0, 28.0, 0.0), hill_w + hill_fwd * 24.0 + Vector3(0.0, 18.0, 0.0), 46.0)
+	await _save("05_b2_paiyun_courtyard_detail")
+
+	# Shot 06: Waterfront corridor bay close-up + shoreline Taihu end grounding
+	_aim_cam(hill_w + hill_fwd * 92.0 - hill_right * 74.0 + Vector3(0.0, 9.0, 0.0), hill_w + hill_fwd * 62.0 - hill_right * 84.0 + Vector3(0.0, 3.0, 0.0), 46.0)
+	await _save("06_b2_waterfront_corridor_closeup")
+
+	# Shot 07: MarbleBoat moored close-up
+	var pier := _main_scene.get_node_or_null("MarbleBoatPier")
+	var boat := pier.find_child("QingyanfangMarbleBoat", true, false) as Node3D if pier != null else null
+	if boat != null:
+		var bw := boat.global_position
+		_aim_cam(bw + Vector3(16.0, 6.2, 18.0), bw + Vector3(0.0, 3.2, 0.0), 44.0)
+		await _save("07_b2_marble_boat_closeup")
 
 
 func _run_b1_shots(atmo: Node) -> void:

@@ -1,0 +1,32 @@
+{
+  "asset": "PaiyunSideHall",
+  "raw_tris": 1988972,
+  "yaw_applied_deg": -90.0,
+  "eave": {
+    "y": 4.589,
+    "half_x": 6.769,
+    "half_y": 4.821
+  },
+  "final_tris": 12012,
+  "span_xyz_blender": [
+    15.627,
+    11.305,
+    9.81
+  ],
+  "span_xyz_godot": [
+    15.627,
+    9.81,
+    11.305
+  ],
+  "z_range_blender": [
+    -1.6,
+    8.21
+  ],
+  "textures": [
+    "PaiyunSideHall_basecolor:1024x1024",
+    "PaiyunSideHall_normal:1024x1024",
+    "PaiyunSideHall_rm:1024x1024"
+  ],
+  "bytes": 2016800,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\PaiyunSideHall.glb"
+}

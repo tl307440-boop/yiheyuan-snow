@@ -7,7 +7,9 @@ class_name MarbleBoatPier
 ## Moors Qingyanfang (Marble Boat, marble_boat.glb) at (-22.0, -1.2, -76.5) with
 ## waterline ice-crack collar, pier lanterns, and `set_night_lighting(level: float) -> void`.
 
-const GLB_MARBLE_BOAT := "res://assets/models/landmarks/marble_boat.glb"
+const GLB_MARBLE_BOAT := "res://TripoModels/MarbleBoat/MarbleBoat.glb"
+const GLB_MARBLE_BOAT_META := "res://TripoModels/MarbleBoat/marble_boat_meta.json"
+const GLB_MARBLE_BOAT_FALLBACK := "res://assets/models/landmarks/marble_boat.glb"
 const SCENE_BALUSTRADE := "res://scenes/modular/balustrade_segment.tscn"
 const SHADER_SNOW := "res://assets/shaders/snow_accumulate.gdshader"
 
@@ -25,11 +27,12 @@ const PIER_MIN_Z := -72.0
 const PIER_MAX_Z := -54.0
 const LAKE_ICE_Y := -1.2
 
-const BOAT_POS := Vector3(-22.0, -1.2, -76.5)
+const BOAT_POS := Vector3(-22.0, -1.2, -78.4)
 const BOAT_YAW := -1.326 # -76 deg: bow points ENE toward Kunming Lake & Longevity Hill (ref 03.jpeg)
 
 var _gen_root: Node3D = null
 var _boat_window_mats: Array[StandardMaterial3D] = []
+var _boat_snow_mats: Array[ShaderMaterial] = []
 var _pier_lantern_mats: Array[StandardMaterial3D] = []
 var _night_lights: Array[Dictionary] = [] # { light: OmniLight3D, max_energy: float }
 var _current_night_level: float = 0.0
@@ -49,6 +52,7 @@ func rebuild() -> void:
 	add_child(_gen_root)
 
 	_boat_window_mats.clear()
+	_boat_snow_mats.clear()
 	_pier_lantern_mats.clear()
 	_night_lights.clear()
 
@@ -67,6 +71,10 @@ func set_night_lighting(level: float) -> void:
 			wm.emission_enabled = t > 0.005
 			wm.emission_energy_multiplier = lerpf(0.0, 2.8, t)
 			wm.albedo_color = Color(0.24, 0.18, 0.14).lerp(Color(1.0, 0.84, 0.52), t)
+
+	for sm in _boat_snow_mats:
+		if sm != null:
+			sm.set_shader_parameter("emission_strength", 0.18 * t)
 
 	for lm in _pier_lantern_mats:
 		if lm != null:
@@ -418,22 +426,37 @@ func _mount_marble_boat_and_ice_ring() -> void:
 	boat_root.rotation.y = BOAT_YAW
 	_gen_root.add_child(boat_root)
 
-	if ResourceLoader.exists(GLB_MARBLE_BOAT):
-		var packed := load(GLB_MARBLE_BOAT)
+	var boat_inst := _load_glb_disk_first(GLB_MARBLE_BOAT)
+	var using_b2_boat := boat_inst != null
+	if boat_inst == null and ResourceLoader.exists(GLB_MARBLE_BOAT_FALLBACK):
+		var packed := load(GLB_MARBLE_BOAT_FALLBACK)
 		if packed is PackedScene:
-			var inst := (packed as PackedScene).instantiate()
-			inst.name = "MarbleBoatGLB"
-			boat_root.add_child(inst)
-			_apply_boat_materials(inst)
+			boat_inst = (packed as PackedScene).instantiate() as Node3D
+	if boat_inst != null:
+		boat_inst.name = "MarbleBoatGLB"
+		boat_root.add_child(boat_inst)
+		if using_b2_boat:
+			_apply_b2_boat_pbr_snow_materials(boat_inst)
+		else:
+			_apply_boat_materials(boat_inst)
 
-	# Solid hull collision so player cannot walk through the moored Marble Boat
+	# Solid hull collision fitted tightly to marble_boat_meta.json span_xyz_godot (+0.25m margin)
+	var col_size := Vector3(6.16, 5.4, 18.88)
+	if using_b2_boat:
+		var abs_meta := ProjectSettings.globalize_path(GLB_MARBLE_BOAT_META)
+		if FileAccess.file_exists(abs_meta):
+			var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(abs_meta))
+			if parsed is Dictionary and (parsed as Dictionary).has("span_xyz_godot"):
+				var sp: Array = (parsed as Dictionary)["span_xyz_godot"]
+				if sp.size() >= 3:
+					col_size = Vector3(float(sp[0]) + 0.25, maxf(5.0, float(sp[1]) * 0.72), float(sp[2]) + 0.25)
 	var boat_col_body := StaticBody3D.new()
 	boat_col_body.name = "MarbleBoatCollider"
 	var bshape := BoxShape3D.new()
-	bshape.size = Vector3(6.16, 5.4, 18.88)
+	bshape.size = col_size
 	var bcol := CollisionShape3D.new()
 	bcol.shape = bshape
-	bcol.position = Vector3(0.0, 2.7, 0.0)
+	bcol.position = Vector3(0.0, col_size.y * 0.5, 0.0)
 	boat_col_body.add_child(bcol)
 	boat_root.add_child(boat_col_body)
 
@@ -453,6 +476,76 @@ func _mount_marble_boat_and_ice_ring() -> void:
 
 	# Subtle ice-crack frost collar hugging the moored hull at lake level (y = -1.185)
 	_build_waterline_ice_crack_ring(boat_root)
+
+
+func _load_glb_disk_first(res_path: String) -> Node3D:
+	var abs_p := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_p):
+		var doc := GLTFDocument.new()
+		var st := GLTFState.new()
+		if doc.append_from_file(abs_p, st) == OK:
+			var sc := doc.generate_scene(st) as Node3D
+			if sc != null:
+				return sc
+	if ResourceLoader.exists(res_path):
+		var pk := ResourceLoader.load(res_path) as PackedScene
+		if pk != null:
+			return pk.instantiate() as Node3D
+	return null
+
+
+func _apply_b2_boat_pbr_snow_materials(root_node: Node) -> void:
+	if not ResourceLoader.exists(SHADER_SNOW):
+		return
+	var snow_shader := load(SHADER_SNOW) as Shader
+	var s_diff := load(SNOW_DIFF_PATH) as Texture2D if ResourceLoader.exists(SNOW_DIFF_PATH) else null
+	var s_nor := load(SNOW_NOR_PATH) as Texture2D if ResourceLoader.exists(SNOW_NOR_PATH) else null
+	var s_rgh := load(SNOW_RGH_PATH) as Texture2D if ResourceLoader.exists(SNOW_RGH_PATH) else null
+
+	var stack: Array[Node] = [root_node]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		for ch in cur.get_children():
+			stack.append(ch)
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			var mi := cur as MeshInstance3D
+			var mesh := mi.mesh
+			for s_idx in range(mesh.get_surface_count()):
+				var orig := mesh.surface_get_material(s_idx)
+				if orig is StandardMaterial3D:
+					var std := orig as StandardMaterial3D
+					var sm := ShaderMaterial.new()
+					sm.shader = snow_shader
+					sm.set_shader_parameter("albedo_color", std.albedo_color)
+					sm.set_shader_parameter("roughness_val", 0.78)
+					sm.set_shader_parameter("metallic_val", 1.0 if std.roughness_texture != null else std.metallic)
+					sm.set_shader_parameter("orm_packed", std.roughness_texture != null)
+					sm.set_shader_parameter("snow_amount", 0.74)
+					sm.set_shader_parameter("snow_max_opacity", 0.56)
+					sm.set_shader_parameter("snow_threshold", 0.62)
+					sm.set_shader_parameter("snow_softness", 0.22)
+					sm.set_shader_parameter("snow_color", Vector3(0.92, 0.95, 0.99))
+					sm.set_shader_parameter("glint_strength", 0.14)
+					sm.set_shader_parameter("noise_scale", 0.30)
+					sm.set_shader_parameter("snow_uv_scale", 0.24)
+					sm.set_shader_parameter("emission_color", Vector3(1.0, 0.74, 0.36))
+					sm.set_shader_parameter("emission_strength", 0.0)
+					if std.albedo_texture != null:
+						sm.set_shader_parameter("albedo_texture", std.albedo_texture)
+					if std.normal_texture != null:
+						sm.set_shader_parameter("normal_texture", std.normal_texture)
+						sm.set_shader_parameter("normal_scale", 0.85)
+					if std.roughness_texture != null:
+						sm.set_shader_parameter("roughness_texture", std.roughness_texture)
+					if s_diff != null:
+						sm.set_shader_parameter("snow_albedo_texture", s_diff)
+					if s_nor != null:
+						sm.set_shader_parameter("snow_normal_texture", s_nor)
+						sm.set_shader_parameter("snow_normal_scale", 0.62)
+					if s_rgh != null:
+						sm.set_shader_parameter("snow_roughness_texture", s_rgh)
+					mi.set_surface_override_material(s_idx, sm)
+					_boat_snow_mats.append(sm)
 
 
 func _apply_boat_materials(root_node: Node) -> void:

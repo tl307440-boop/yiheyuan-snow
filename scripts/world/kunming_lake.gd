@@ -19,6 +19,10 @@ const FOREST_RGH_PATH := "res://assets/textures/pbr/forest_ground/forest_ground_
 const ROCK_DIFF_PATH := "res://assets/textures/pbr/rock_cliff/rock_cliff_diff_2k.jpg"
 const ROCK_NOR_PATH := "res://assets/textures/pbr/rock_cliff/rock_cliff_nor_gl_2k.jpg"
 const ROCK_RGH_PATH := "res://assets/textures/pbr/rock_cliff/rock_cliff_rough_2k.jpg"
+const KUORU_PAV_GLB_PATH := "res://TripoModels/KuoruPavilion/KuoruPavilion.glb"
+const KUORU_PAV_META_PATH := "res://TripoModels/KuoruPavilion/kuoru_pavilion_meta.json"
+const BRIDGE_17_GLB_PATH := "res://TripoModels/SeventeenArchBridge/SeventeenArchBridge.glb"
+const TAIHU_CLIFF_GLB_PATH := "res://TripoModels/TaihuCliff/TaihuCliff.glb"
 
 @onready var _lake_surface: MeshInstance3D = $LakeSurface
 @onready var _lake_collision: StaticBody3D = $LakeCollision
@@ -42,6 +46,7 @@ var _tex_rock_rgh: Texture2D
 var _hill_materials: Array[ShaderMaterial] = []
 var _bridge_glow_mat: StandardMaterial3D
 var _pavilion_glow_mat: StandardMaterial3D
+var _kuoru_glow_nodes: Array[Node3D] = []
 var _bridge_lights: Array[OmniLight3D] = []
 var _bridge_light_base_energies: Array[float] = []
 
@@ -108,14 +113,17 @@ func set_atmosphere_tint(sun_color: Color, night_factor: float) -> void:
 		if hmat != null:
 			hmat.set_shader_parameter("snow_color", Vector3(hill_snow.r, hill_snow.g, hill_snow.b))
 
-	# Subtle warm golden glow tucked inside 17-Arch Bridge vaults & end pavilions at night
+	# Subtle warm amber glow tucked inside 17-Arch Bridge vaults & end Kuoru pavilions at night
 	var glow_t := _smoothstep(0.30, 0.94, _current_night_factor)
 	if _bridge_glow_mat != null:
 		_bridge_glow_mat.emission_enabled = glow_t > 0.005
-		_bridge_glow_mat.emission_energy_multiplier = lerpf(0.0, 1.55, glow_t)
+		_bridge_glow_mat.emission_energy_multiplier = lerpf(0.0, 1.35, glow_t)
 	if _pavilion_glow_mat != null:
 		_pavilion_glow_mat.emission_enabled = glow_t > 0.005
-		_pavilion_glow_mat.emission_energy_multiplier = lerpf(0.0, 2.4, glow_t)
+		_pavilion_glow_mat.emission_energy_multiplier = lerpf(0.0, 1.9, glow_t)
+	for gn in _kuoru_glow_nodes:
+		if gn != null:
+			gn.visible = glow_t > 0.005
 
 	for i in range(_bridge_lights.size()):
 		var light := _bridge_lights[i]
@@ -236,6 +244,7 @@ func _build_seventeen_arch_bridge() -> void:
 		c.queue_free()
 	_bridge_lights.clear()
 	_bridge_light_base_energies.clear()
+	_kuoru_glow_nodes.clear()
 
 	# Warm weathered granite-limestone PBR masonry for 17-Arch Bridge arches & balustrades
 	var stone_mat := _make_snow_material(
@@ -269,9 +278,37 @@ func _build_seventeen_arch_bridge() -> void:
 	_pavilion_glow_mat = StandardMaterial3D.new()
 	_pavilion_glow_mat.albedo_color = Color(0.38, 0.22, 0.12)
 	_pavilion_glow_mat.roughness = 0.5
-	_pavilion_glow_mat.emission = Color(1.0, 0.80, 0.42)
+	_pavilion_glow_mat.emission = Color(1.0, 0.72, 0.34)
 	_pavilion_glow_mat.emission_enabled = false
 	_pavilion_glow_mat.emission_energy_multiplier = 0.0
+
+	var half_len := 74.0
+	var b17_model := _load_glb_disk_first(BRIDGE_17_GLB_PATH)
+	if b17_model != null:
+		b17_model.name = "SeventeenArchBridgeGLB"
+		_wrap_b2_snow_model(b17_model, 0.66, 0.56, 0.80)
+		_bridge_root.add_child(b17_model)
+
+		# Subtle restrained warm deep-amber arch-vault night lights (2.8 / 4.2 / 2.8)
+		var b_xs: Array[float] = [-30.0, 0.0, 30.0]
+		var b_es: Array[float] = [2.8, 4.2, 2.8]
+		for li in range(b_xs.size()):
+			var lx := b_xs[li]
+			var l := OmniLight3D.new()
+			l.name = "BridgeArchLight_%d" % li
+			l.position = Vector3(lx, _bridge_deck_y(lx, half_len) - 2.6, 0.0)
+			l.light_color = Color(1.0, 0.70, 0.30)
+			l.light_energy = 0.0
+			l.omni_range = 42.0
+			l.omni_attenuation = 1.0
+			l.shadow_enabled = false
+			l.visible = false
+			_bridge_root.add_child(l)
+			_bridge_lights.append(l)
+			_bridge_light_base_energies.append(b_es[li])
+
+		_build_bridge_end_islets(half_len, stone_mat)
+		return
 
 	# Compute exact positions & spans for 17 symmetric arches (i = -8 .. +8)
 	var spans: Array[float] = []
@@ -291,7 +328,7 @@ func _build_seventeen_arch_bridge() -> void:
 
 	var abutment_len := 7.5
 	var total_len := total_arch_run + abutment_len * 2.0
-	var half_len := total_len * 0.5
+	half_len = total_len * 0.5
 	var half_w := 3.6 # Bridge total width = 7.2m
 
 	var st_stone := SurfaceTool.new()
@@ -580,9 +617,10 @@ func _build_bridge_end_islets(half_len: float, stone_mat: Material) -> void:
 	left_mound.material_override = mound_mat
 	left_islet.add_child(left_mound)
 
-	_add_lakeside_pavilion(left_islet, Vector3(-4.5, 2.3, -4.2), 4.6, 5.2, pillar_mat, roof_mat, stone_mat)
+	_add_lakeside_pavilion(left_islet, Vector3(-4.5, 2.05, -4.2), 4.6, 5.2, pillar_mat, roof_mat, stone_mat)
+	_dress_islet_shore_rocks(left_islet, 14.5, 10.5, 5, 81101)
 
-	# Right abutment islet (Nanhu Island rocky snowy mound + small pavilion + ancient pines)
+	# Right abutment islet (Nanhu Island rocky snowy mound + KuoruPavilion + ancient pines)
 	var right_islet := Node3D.new()
 	right_islet.name = "NanhuIslet"
 	right_islet.position = Vector3(half_len + 16.0, 0.0, -2.0)
@@ -593,7 +631,8 @@ func _build_bridge_end_islets(half_len: float, stone_mat: Material) -> void:
 	right_mound.material_override = mound_mat
 	right_islet.add_child(right_mound)
 
-	_add_lakeside_pavilion(right_islet, Vector3(3.0, 4.6, 1.5), 5.2, 6.0, pillar_mat, roof_mat, stone_mat)
+	_add_lakeside_pavilion(right_islet, Vector3(3.0, 4.35, 1.5), 5.2, 6.0, pillar_mat, roof_mat, stone_mat)
+	_dress_islet_shore_rocks(right_islet, 21.5, 16.0, 6, 81102)
 
 	# Snow-flocked ancient Chinese oil pines on both islets (single MultiMesh, zero cone trees)
 	var pine_mesh: Mesh = null
@@ -693,6 +732,116 @@ func _sample_islet_pt(rx: float, rz: float, peak_h: float, f: float, ang: float,
 	return Vector3(x, y, z)
 
 
+func _load_glb_disk_first(res_path: String) -> Node3D:
+	var abs_p := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_p):
+		var doc := GLTFDocument.new()
+		var st := GLTFState.new()
+		if doc.append_from_file(abs_p, st) == OK:
+			var sc := doc.generate_scene(st) as Node3D
+			if sc != null:
+				return sc
+	if ResourceLoader.exists(res_path):
+		var pk := ResourceLoader.load(res_path) as PackedScene
+		if pk != null:
+			return pk.instantiate() as Node3D
+	return null
+
+
+func _wrap_b2_snow_model(model_root: Node, snow_max_op: float, snow_thresh: float, snow_amt: float) -> void:
+	if _snow_shader == null:
+		return
+	var stack: Array[Node] = [model_root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			var mi := cur as MeshInstance3D
+			var mesh := mi.mesh
+			for s in range(mesh.get_surface_count()):
+				var src := mesh.surface_get_material(s)
+				if src is StandardMaterial3D:
+					var std := src as StandardMaterial3D
+					if std.resource_name.to_lower().contains("goldenfinial") or std.metallic > 0.75:
+						continue
+					var sm := ShaderMaterial.new()
+					sm.shader = _snow_shader
+					sm.set_shader_parameter("albedo_color", std.albedo_color)
+					sm.set_shader_parameter("roughness_val", 0.78)
+					sm.set_shader_parameter("metallic_val", 1.0 if std.roughness_texture != null else std.metallic)
+					sm.set_shader_parameter("orm_packed", std.roughness_texture != null)
+					sm.set_shader_parameter("snow_amount", snow_amt)
+					sm.set_shader_parameter("snow_max_opacity", snow_max_op)
+					sm.set_shader_parameter("snow_threshold", snow_thresh)
+					sm.set_shader_parameter("snow_softness", 0.22)
+					sm.set_shader_parameter("snow_color", Vector3(0.92, 0.95, 0.99))
+					sm.set_shader_parameter("glint_strength", 0.14)
+					sm.set_shader_parameter("noise_scale", 0.30)
+					sm.set_shader_parameter("snow_uv_scale", 0.24)
+					if std.albedo_texture != null:
+						sm.set_shader_parameter("albedo_texture", std.albedo_texture)
+					if std.normal_texture != null:
+						sm.set_shader_parameter("normal_texture", std.normal_texture)
+						sm.set_shader_parameter("normal_scale", 0.85)
+					if std.roughness_texture != null:
+						sm.set_shader_parameter("roughness_texture", std.roughness_texture)
+					if _tex_snow_diff != null:
+						sm.set_shader_parameter("snow_albedo_texture", _tex_snow_diff)
+					if _tex_snow_nor != null:
+						sm.set_shader_parameter("snow_normal_texture", _tex_snow_nor)
+						sm.set_shader_parameter("snow_normal_scale", 0.60)
+					if _tex_snow_rgh != null:
+						sm.set_shader_parameter("snow_roughness_texture", _tex_snow_rgh)
+					mi.set_surface_override_material(s, sm)
+		for ch in cur.get_children():
+			stack.append(ch)
+
+
+func _dress_islet_shore_rocks(islet: Node3D, rx: float, rz: float, count: int, seed_v: int) -> void:
+	var raw := _load_glb_disk_first(TAIHU_CLIFF_GLB_PATH)
+	if raw == null:
+		return
+	var rmesh: Mesh = null
+	var stack: Array[Node] = [raw]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			rmesh = (cur as MeshInstance3D).mesh.duplicate() as Mesh
+			break
+		for ch in cur.get_children():
+			stack.append(ch)
+	raw.free()
+	if rmesh == null:
+		return
+	for s in range(rmesh.get_surface_count()):
+		var sm := rmesh.surface_get_material(s)
+		if sm is StandardMaterial3D:
+			var std := sm as StandardMaterial3D
+			var sh := _make_snow_material(Color(0.86, 0.87, 0.89) * std.albedo_color, 0.86, 0.78, 0.56, 0.22, 0.30, 0.12, std.albedo_texture, std.normal_texture, std.roughness_texture)
+			if sh is ShaderMaterial:
+				(sh as ShaderMaterial).set_shader_parameter("orm_packed", std.roughness_texture != null)
+				(sh as ShaderMaterial).set_shader_parameter("metallic_val", 1.0 if std.roughness_texture != null else std.metallic)
+				(sh as ShaderMaterial).set_shader_parameter("snow_max_opacity", 0.72)
+			rmesh.surface_set_material(s, sh)
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_v
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = rmesh
+	mm.instance_count = count
+	for i in range(count):
+		var ang := float(i) / float(count) * TAU + rng.randf_range(-0.35, 0.35)
+		var px := cos(ang) * rx * rng.randf_range(0.82, 1.05)
+		var pz := sin(ang) * rz * rng.randf_range(0.82, 1.05)
+		var bs := Basis.from_euler(Vector3(rng.randf_range(-0.1, 0.1), rng.randf_range(0.0, TAU), rng.randf_range(-0.1, 0.1))).scaled(Vector3(rng.randf_range(0.9, 1.6), rng.randf_range(0.32, 0.58), rng.randf_range(0.9, 1.5)))
+		mm.set_instance_transform(i, Transform3D(bs, Vector3(px, rng.randf_range(-0.9, -0.35), pz)))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "IsletShoreRocks_MM"
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	islet.add_child(mmi)
+
+
 func _add_lakeside_pavilion(
 	parent: Node3D,
 	pos: Vector3,
@@ -705,6 +854,50 @@ func _add_lakeside_pavilion(
 	var pav := Node3D.new()
 	pav.position = pos
 	parent.add_child(pav)
+
+	var kuoru := _load_glb_disk_first(KUORU_PAV_GLB_PATH)
+	if kuoru != null:
+		kuoru.name = "KuoruPavilionGLB"
+		kuoru.scale = Vector3.ONE * (radius / 5.1)
+		_wrap_b2_snow_model(kuoru, 0.68, 0.54, 0.80)
+		pav.add_child(kuoru)
+
+		var kmeta_abs := ProjectSettings.globalize_path(KUORU_PAV_META_PATH)
+		var e1_y := 4.21
+		var e1_r := 3.6
+		var e2_y := 6.30
+		var e2_r := 2.7
+		if FileAccess.file_exists(kmeta_abs):
+			var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(kmeta_abs))
+			if parsed is Dictionary:
+				var e1: Dictionary = (parsed as Dictionary).get("eave1", {})
+				var e2: Dictionary = (parsed as Dictionary).get("eave2", {})
+				e1_y = float(e1.get("y", e1_y))
+				e1_r = (float(e1.get("half_x", e1_r)) + float(e1.get("half_y", e1_r))) * 0.44
+				e2_y = float(e2.get("y", e2_y))
+				e2_r = (float(e2.get("half_x", e2_r)) + float(e2.get("half_y", e2_r))) * 0.44
+		var st_kg := SurfaceTool.new()
+		st_kg.begin(Mesh.PRIMITIVE_TRIANGLES)
+		for ring in [[e1_y, e1_r, 0.34], [e2_y, e2_r, 0.28]]:
+			var ry: float = ring[0]
+			var rr: float = ring[1]
+			var rh: float = ring[2]
+			for i in range(8):
+				var a0 := float(i) / 8.0 * TAU + PI / 8.0
+				var a1 := float(i + 1) / 8.0 * TAU + PI / 8.0
+				_add_quad(st_kg, Vector3(cos(a1) * rr, ry - rh * 0.5, sin(a1) * rr), Vector3(cos(a0) * rr, ry - rh * 0.5, sin(a0) * rr), Vector3(cos(a0) * rr, ry + rh * 0.5, sin(a0) * rr), Vector3(cos(a1) * rr, ry + rh * 0.5, sin(a1) * rr))
+		st_kg.generate_normals()
+		var glow_mi := MeshInstance3D.new()
+		glow_mi.name = "KuoruEavesGlow"
+		glow_mi.mesh = st_kg.commit()
+		glow_mi.material_override = _pavilion_glow_mat
+		glow_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		glow_mi.visible = false
+		kuoru.add_child(glow_mi)
+		_kuoru_glow_nodes.append(glow_mi)
+		return
+
+	# Fallback procedural octagonal pavilion (only if KuoruPavilion.glb missing)
 
 	# Stone plinth
 	var st_plinth := SurfaceTool.new()

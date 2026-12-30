@@ -34,6 +34,7 @@ func _ready() -> void:
 	_mount_optional_world_expansions()
 	_mount_ice_playground()
 	_mount_p2_healing_loop()
+	_mount_b3_landmark_props()
 	_wire_subsystems()
 	_check_cli_verify_hook()
 
@@ -43,8 +44,9 @@ func _cleanup_editor_bridge_previews() -> void:
 		"LolitaPlayer", "Foxiangge", "SkyLantern", "PentatonicLantern", "LandmarkLampStand",
 		"WisdomSea", "HillsidePavilion", "ChevronGatePavilion", "XumizuoBastion", "TaihuCliff",
 		"PaiyunHall", "PaiyunSideHall", "RedWallModule", "KuoruPavilion", "MarbleBoat", "SeventeenArchBridge",
+		"ImperialStreetLamp", "Paifang", "BronzeOx",
 	]
-	var protected_names := ["SkyLanternSpawner", "PentatonicTrack", "TourLightingManager"]
+	var protected_names := ["SkyLanternSpawner", "PentatonicTrack", "TourLightingManager", "B3LandmarkProps"]
 	for child in get_children():
 		var cname := String(child.name)
 		if child == player_walker or cname in protected_names:
@@ -105,6 +107,18 @@ func _mount_ice_playground() -> void:
 	playground.name = "IcePlayground"
 	playground.set_script(playground_script)
 	add_child(playground)
+
+
+func _mount_b3_landmark_props() -> void:
+	if get_node_or_null("B3LandmarkProps") != null:
+		return
+	var b3_script := load("res://scripts/world/b3_landmark_props.gd") as Script
+	if b3_script == null:
+		return
+	var b3 := Node3D.new()
+	b3.name = "B3LandmarkProps"
+	b3.set_script(b3_script)
+	add_child(b3)
 
 
 func _mount_p2_healing_loop() -> void:

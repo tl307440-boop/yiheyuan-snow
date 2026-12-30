@@ -822,12 +822,32 @@ func _build_bridge_walkable_collider(b17_meta: Dictionary, half_len: float) -> v
 			var px := lerpf(-half_len, half_len, float(i) / 36.0)
 			samples.append(Vector2(px, _bridge_deck_y(px, half_len)))
 
-	# Add smooth end approach ramps connecting ±74m ends down to islet snow level (y=0.0 local)
+	# Add smooth end approach ramps connecting ±74m ends down to open lake ice (y=0.0 local)
 	if samples.size() >= 2:
 		var first_p := samples[0]
 		var last_p := samples[samples.size() - 1]
-		samples.insert(0, Vector2(first_p.x - 7.5, 0.0))
-		samples.append(Vector2(last_p.x + 7.5, 0.0))
+		samples.insert(0, Vector2(first_p.x - 8.5, 0.0))
+		samples.append(Vector2(last_p.x + 8.5, 0.0))
+
+		# Visual snow-stone end approach ramps so players clearly see where to walk/skate onto the bridge
+		var st_ramp := SurfaceTool.new()
+		st_ramp.begin(Mesh.PRIMITIVE_TRIANGLES)
+		var r_hw := 3.15
+		for rp in [[Vector2(first_p.x - 8.5, 0.0), first_p], [last_p, Vector2(last_p.x + 8.5, 0.0)]]:
+			var a: Vector2 = rp[0]
+			var b: Vector2 = rp[1]
+			_add_quad(st_ramp, Vector3(a.x, a.y, r_hw), Vector3(b.x, b.y, r_hw), Vector3(b.x, b.y, -r_hw), Vector3(a.x, a.y, -r_hw))
+			_add_quad(st_ramp, Vector3(a.x, -0.25, r_hw), Vector3(b.x, -0.25, r_hw), Vector3(b.x, b.y, r_hw), Vector3(a.x, a.y, r_hw))
+			_add_quad(st_ramp, Vector3(b.x, -0.25, -r_hw), Vector3(a.x, -0.25, -r_hw), Vector3(a.x, a.y, -r_hw), Vector3(b.x, b.y, -r_hw))
+		st_ramp.generate_normals()
+		var ramp_mi := MeshInstance3D.new()
+		ramp_mi.name = "BridgeApproachRampsVisual"
+		ramp_mi.mesh = st_ramp.commit()
+		ramp_mi.material_override = _make_snow_material(
+			Color(0.84, 0.87, 0.92), 0.90, 0.88, 0.42, 0.25, 0.28, 0.16,
+			_tex_granite_diff, _tex_granite_nor, _tex_granite_rgh, Vector2(2.0, 2.0), 0.65, 0.24, 0.72
+		)
+		_bridge_root.add_child(ramp_mi)
 
 	var deck_hw := float(b17_meta.get("deck_half_w", 3.10))
 	var slab_h := 0.45

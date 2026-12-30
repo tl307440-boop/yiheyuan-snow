@@ -1,0 +1,28 @@
+{
+  "asset": "ImperialStreetLamp",
+  "raw_tris": 128678,
+  "lantern_head_y": 3.352,
+  "lantern_head_r": 0.338,
+  "final_tris": 8512,
+  "span_xyz_blender": [
+    0.895,
+    0.958,
+    4.553
+  ],
+  "span_xyz_godot": [
+    0.895,
+    4.553,
+    0.958
+  ],
+  "z_range_blender": [
+    -0.35,
+    4.203
+  ],
+  "textures": [
+    "ImperialStreetLamp_basecolor:1024x1024",
+    "ImperialStreetLamp_normal:1024x1024",
+    "ImperialStreetLamp_rm:1024x1024"
+  ],
+  "bytes": 1309500,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\ImperialStreetLamp.glb"
+}

@@ -1,0 +1,28 @@
+{
+  "asset": "Paifang",
+  "raw_tris": 1986184,
+  "opening_half_w": 2.4,
+  "pillar_x_span": 6.181,
+  "final_tris": 23000,
+  "span_xyz_blender": [
+    13.223,
+    2.765,
+    9.369
+  ],
+  "span_xyz_godot": [
+    13.223,
+    9.369,
+    2.765
+  ],
+  "z_range_blender": [
+    -0.165,
+    9.203
+  ],
+  "textures": [
+    "Paifang_basecolor:2048x2048",
+    "Paifang_normal:2048x2048",
+    "Paifang_rm:2048x2048"
+  ],
+  "bytes": 5439468,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\Paifang.glb"
+}

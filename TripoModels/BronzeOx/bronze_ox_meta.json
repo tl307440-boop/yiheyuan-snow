@@ -1,0 +1,26 @@
+{
+  "asset": "BronzeOx",
+  "raw_tris": 494106,
+  "final_tris": 16012,
+  "span_xyz_blender": [
+    1.682,
+    3.403,
+    2.967
+  ],
+  "span_xyz_godot": [
+    1.682,
+    2.967,
+    3.403
+  ],
+  "z_range_blender": [
+    -0.35,
+    2.617
+  ],
+  "textures": [
+    "BronzeOx_basecolor:2048x2048",
+    "BronzeOx_normal:2048x2048",
+    "BronzeOx_rm:2048x2048"
+  ],
+  "bytes": 2739968,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\BronzeOx.glb"
+}

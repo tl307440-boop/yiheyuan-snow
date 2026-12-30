@@ -1,0 +1,32 @@
+{
+  "asset": "WisdomSea",
+  "raw_tris": 26005,
+  "yaw_applied_deg": -90.0,
+  "eave1": {
+    "y": 11.443,
+    "half_x": 9.545,
+    "half_y": 8.43
+  },
+  "eave2": {
+    "y": 16.372,
+    "half_x": 8.126,
+    "half_y": 7.011
+  },
+  "final_tris": 22012,
+  "span_xyz_blender": [
+    22.006,
+    21.027,
+    24.73
+  ],
+  "z_range_blender": [
+    -2.2,
+    22.53
+  ],
+  "textures": [
+    "Color:2048x2048",
+    "Normal:2048x2048",
+    "WisdomSea_metallic-WisdomSea_roughness:2048x2048"
+  ],
+  "bytes": 7041188,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\WisdomSea.glb"
+}

@@ -68,6 +68,8 @@ func _run() -> void:
 	])
 	if _mode == "baseline":
 		await _save("baseline_1625_hill_panorama")
+	elif _mode == "b1":
+		await _save("01_b1_1625_hill_panorama")
 	else:
 		await _save("01_upgrade_1625_hill_panorama")
 
@@ -83,6 +85,12 @@ func _run() -> void:
 	if _mode == "baseline":
 		await _save("baseline_1941_hill_panorama")
 		print("ASSET_UPGRADE_BASELINE_DONE")
+		quit(0)
+		return
+	elif _mode == "b1":
+		await _save("02_b1_1941_hill_night")
+		await _run_b1_shots(atmo)
+		print("ASSET_UPGRADE_B1_DONE")
 		quit(0)
 		return
 	else:
@@ -197,6 +205,55 @@ func _sample_perf(warmup: int, frames: int) -> Dictionary:
 		"draw_calls": dc_acc / maxi(frames, 1),
 		"prims": pr_acc / maxi(frames, 1),
 	}
+
+
+func _run_b1_shots(atmo: Node) -> void:
+	var hill := _main_scene.get_node_or_null("LongevityHill") as Node3D
+	if hill == null:
+		return
+	var hill_fwd := (hill.global_basis * Vector3(0.0, 0.0, 1.0)).normalized()
+	var hill_right := (hill.global_basis * Vector3(1.0, 0.0, 0.0)).normalized()
+
+	var node_paths := [
+		"FoxianggeRoot/FoxianggeTower",
+		"WisdomSeaRoot/WisdomSeaNode",
+		"WisdomSeaRoot/HillsidePavilion_0",
+		"PaiyunRoot/ChevronGatePavilionNode",
+		"PedestalRoot/XumizuoBastionNode",
+	]
+	for np in node_paths:
+		var nd := hill.get_node_or_null(np)
+		if nd != null:
+			print("B1_NODE %s tris=%d aabb_h=%.2f" % [np, _count_node_tris(nd), _measure_node_height(nd)])
+	var cliffs := hill.get_node_or_null("WisdomSeaRoot/HillsideTaihuCliffs_MM") as MultiMeshInstance3D
+	if cliffs != null and cliffs.multimesh != null and cliffs.multimesh.mesh != null:
+		print("B1_MM %s instances=%d tris_per_inst=%d" % [
+			cliffs.name, cliffs.multimesh.instance_count, _count_mesh_tris(cliffs.multimesh.mesh)
+		])
+
+	if atmo != null and atmo.has_method("set_preset"):
+		atmo.call("set_preset", 0, true)
+
+	# Shot 03: Exact same camera angle as 03_upgrade_foxiangge_closeup.png!
+	var fx_root := hill.get_node_or_null("FoxianggeRoot/FoxianggeTower") as Node3D
+	if fx_root != null:
+		var fx_world := fx_root.global_position
+		_aim_cam(fx_world + hill_fwd * 68.0 + hill_right * 22.0 + Vector3(0.0, 26.0, 0.0), fx_world + Vector3(0.0, 22.0, 0.0), 42.0)
+		await _save("03_b1_foxiangge_wisdom_closeup")
+
+	# Shot 04: Front view of Xumizuo /\ stairs + ChevronGate below + full Foxiangge crest
+	var xm_node := hill.get_node_or_null("PedestalRoot/XumizuoBastionNode") as Node3D
+	if xm_node != null:
+		var xm_w := xm_node.global_position
+		_aim_cam(xm_w + hill_fwd * 102.0 + hill_right * 14.0 + Vector3(0.0, 20.0, 0.0), xm_w + Vector3(0.0, 22.0, 0.0), 46.0)
+		await _save("04_b1_xumizuo_chevron_front")
+
+	# Shot 05: Hillside Pavilion + Taihu Cliff rockery directly beneath WisdomSea
+	var ws_node := hill.get_node_or_null("WisdomSeaRoot/WisdomSeaNode") as Node3D
+	if ws_node != null:
+		var ws_w := ws_node.global_position
+		_aim_cam(ws_w + hill_fwd * 58.0 + hill_right * 24.0 + Vector3(0.0, -8.0, 0.0), ws_w + Vector3(2.0, -2.0, 0.0), 45.0)
+		await _save("05_b1_pavilion_cliff_detail")
 
 
 func _print_scene_asset_specs() -> void:

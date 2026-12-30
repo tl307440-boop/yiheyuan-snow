@@ -1,0 +1,28 @@
+{
+  "asset": "XumizuoBastion",
+  "raw_tris": 53048,
+  "yaw_applied_deg": -90.0,
+  "deck_y": 30.539,
+  "cornice_y": 29.639,
+  "scale_xy_z": [
+    53.838,
+    53.838
+  ],
+  "final_tris": 26012,
+  "span_xyz_blender": [
+    52.716,
+    40.033,
+    37.323
+  ],
+  "z_range_blender": [
+    -2.8,
+    34.523
+  ],
+  "textures": [
+    "XumizuoBastion_basecolor:2048x2048",
+    "XumizuoBastion_normal:2048x2048",
+    "XumizuoBastion_rm:2048x2048"
+  ],
+  "bytes": 3477816,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\XumizuoBastion.glb"
+}

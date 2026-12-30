@@ -1,0 +1,27 @@
+{
+  "asset": "ChevronGatePavilion",
+  "raw_tris": 9959,
+  "yaw_applied_deg": 90.0,
+  "eave": {
+    "y": 13.464,
+    "half_x": 7.505,
+    "half_y": 5.188
+  },
+  "final_tris": 9971,
+  "span_xyz_blender": [
+    22.0,
+    14.004,
+    20.812
+  ],
+  "z_range_blender": [
+    -1.8,
+    19.012
+  ],
+  "textures": [
+    "ChevronGatePavilion_metallic-ChevronGatePavilion_roughness:1024x1024",
+    "tripo_image_01a2c556-9fe1-76b3-b75d-5e136aa9e837_0_0:1024x1024",
+    "tripo_image_01a2c556-9fe1-76b3-b75d-5e136aa9e837_0_3:1024x1024"
+  ],
+  "bytes": 2565380,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\ChevronGatePavilion.glb"
+}

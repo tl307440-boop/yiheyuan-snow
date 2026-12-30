@@ -1,0 +1,23 @@
+{
+  "asset": "PentatonicLantern",
+  "raw_tris": 5697,
+  "body_y_min": -0.162,
+  "body_y_max": 0.162,
+  "final_tris": 3000,
+  "span_xyz_blender": [
+    0.366,
+    0.408,
+    0.72
+  ],
+  "z_range_blender": [
+    -0.36,
+    0.36
+  ],
+  "textures": [
+    "PentatonicLantern_metallic-PentatonicLantern_roughness:1024x1024",
+    "tripo_image_01a2c50d-4938-76a6-848e-aa2a8ff74db6_0_0:1024x1024",
+    "tripo_image_01a2c50d-4938-76a6-848e-aa2a8ff74db6_0_3:1024x1024"
+  ],
+  "bytes": 2259396,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\PentatonicLantern.glb"
+}

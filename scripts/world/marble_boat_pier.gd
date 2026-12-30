@@ -343,16 +343,21 @@ func _build_pier_balustrades_and_lanterns() -> void:
 		cm.radial_segments = 6
 		cap.mesh = cm
 		cap.material_override = lantern_wood_mat
+		cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		cap.position = lpos + Vector3(0.0, 3.04, 0.0)
 		_gen_root.add_child(cap)
 
 		var light := OmniLight3D.new()
 		light.name = "PierLanternLight"
-		light.position = lpos + Vector3(0.0, 2.70, 0.0)
+		light.position = lpos + Vector3(0.0, 2.62, 0.0)
 		light.light_color = Color(1.0, 0.74, 0.36)
 		light.light_energy = 0.0
 		light.omni_range = 14.0
 		light.omni_attenuation = 1.15
+		light.omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID
+		light.shadow_bias = 0.05
+		light.shadow_normal_bias = 1.6
+		light.shadow_blur = 2.0
 		light.shadow_enabled = false
 		light.visible = false
 		_gen_root.add_child(light)

@@ -560,11 +560,14 @@ func _build_bridge_end_islets(half_len: float, stone_mat: Material) -> void:
 	var pillar_mat := StandardMaterial3D.new()
 	pillar_mat.albedo_color = Color(0.46, 0.13, 0.11)
 	pillar_mat.roughness = 0.65
-	var pine_mat := _make_snow_material(Color(0.050, 0.098, 0.070), 0.88, 0.72, 0.80, 0.20, 0.55, 0.08)
+	var pine_mat := _make_snow_material(Color(0.92, 0.94, 0.94), 0.90, 0.68, 0.56, 0.24, 0.34, 0.06)
 	if pine_mat is ShaderMaterial:
 		var ipm := pine_mat as ShaderMaterial
-		ipm.set_shader_parameter("noise_strength", 0.52)
-		ipm.set_shader_parameter("micro_bump_strength", 0.22)
+		ipm.set_shader_parameter("vertex_color_strength", 1.0)
+		ipm.set_shader_parameter("noise_strength", 0.36)
+		ipm.set_shader_parameter("micro_bump_strength", 0.16)
+		ipm.set_shader_parameter("instance_tint_strength", 0.34)
+		ipm.set_shader_parameter("instance_snow_strength", 0.14)
 
 	# Left abutment islet (shore terrace + Kuoru-style octagonal lakeside pavilion)
 	var left_islet := Node3D.new()
@@ -579,7 +582,7 @@ func _build_bridge_end_islets(half_len: float, stone_mat: Material) -> void:
 
 	_add_lakeside_pavilion(left_islet, Vector3(-4.5, 2.3, -4.2), 4.6, 5.2, pillar_mat, roof_mat, stone_mat)
 
-	# Right abutment islet (Nanhu Island rocky snowy mound + small pavilion + pines)
+	# Right abutment islet (Nanhu Island rocky snowy mound + small pavilion + ancient pines)
 	var right_islet := Node3D.new()
 	right_islet.name = "NanhuIslet"
 	right_islet.position = Vector3(half_len + 16.0, 0.0, -2.0)
@@ -592,9 +595,28 @@ func _build_bridge_end_islets(half_len: float, stone_mat: Material) -> void:
 
 	_add_lakeside_pavilion(right_islet, Vector3(3.0, 4.6, 1.5), 5.2, 6.0, pillar_mat, roof_mat, stone_mat)
 
-	# Snow-flocked pines on both islets (single MultiMesh)
-	var pine_mesh := _make_stylized_pine_mesh()
+	# Snow-flocked ancient Chinese oil pines on both islets (single MultiMesh, zero cone trees)
+	var pine_mesh: Mesh = null
+	var pine_abs := ProjectSettings.globalize_path("res://assets/models/foliage/PineAncient_LOD.glb")
+	if FileAccess.file_exists(pine_abs):
+		var pdoc := GLTFDocument.new()
+		var pst := GLTFState.new()
+		if pdoc.append_from_file(pine_abs, pst) == OK:
+			var pscene := pdoc.generate_scene(pst)
+			if pscene != null:
+				var stack_p: Array[Node] = [pscene]
+				while not stack_p.is_empty():
+					var cn: Node = stack_p.pop_back()
+					if cn is MeshInstance3D and (cn as MeshInstance3D).mesh != null:
+						pine_mesh = (cn as MeshInstance3D).mesh
+						break
+					for ch in cn.get_children():
+						stack_p.append(ch)
+				pscene.free()
+	if pine_mesh == null:
+		pine_mesh = _make_stylized_pine_mesh()
 	var pine_transforms: Array[Transform3D] = []
+	var pine_customs: Array[Color] = []
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 171707
 
@@ -603,9 +625,10 @@ func _build_bridge_end_islets(half_len: float, stone_mat: Material) -> void:
 		var ang := deg_to_rad(110.0 + float(i) * 32.0)
 		var rad := rng.randf_range(7.0, 12.5)
 		var pos := Vector3(-half_len - 10.0 + cos(ang) * rad, 1.2, sin(ang) * rad * 0.78)
-		var sc := rng.randf_range(0.75, 1.15)
-		var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.9, 1.2), sc))
+		var sc := rng.randf_range(0.68, 1.02)
+		var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.88, 1.15), sc))
 		pine_transforms.append(Transform3D(b, pos))
+		pine_customs.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
 
 	# Pines around Nanhu islet
 	for i in range(13):
@@ -616,21 +639,25 @@ func _build_bridge_end_islets(half_len: float, stone_mat: Material) -> void:
 		if absf(px + 13.0) < 5.5 and absf(pz) < 5.0:
 			continue # Keep bridge ramp clear
 		var h_est := maxf(1.2, 4.8 * (1.0 - (rad / 22.0) * (rad / 22.0)))
-		var sc := rng.randf_range(0.85, 1.45)
-		var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.95, 1.25), sc))
+		var sc := rng.randf_range(0.75, 1.22)
+		var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.90, 1.20), sc))
 		pine_transforms.append(Transform3D(b, Vector3(half_len + 16.0 + px, h_est - 0.5, -2.0 + pz)))
+		pine_customs.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
 
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
 	mm.mesh = pine_mesh
 	mm.instance_count = pine_transforms.size()
 	for i in range(pine_transforms.size()):
 		mm.set_instance_transform(i, pine_transforms[i])
+		mm.set_instance_custom_data(i, pine_customs[i])
 
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = "BridgeIsletPines"
 	mmi.multimesh = mm
 	mmi.material_override = pine_mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_bridge_root.add_child(mmi)
 
 

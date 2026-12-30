@@ -1,0 +1,34 @@
+{
+  "asset": "Foxiangge",
+  "raw_tris": 31182,
+  "y1": 10.81,
+  "r1": 10.611,
+  "eave_outer_r1": 13.263,
+  "y2": 20.547,
+  "r2": 9.323,
+  "eave_outer_r2": 11.654,
+  "y3": 29.635,
+  "r3": 8.413,
+  "eave_outer_r3": 10.517,
+  "plinth_radius": 15.5,
+  "plinth_diameter": 31.0,
+  "total_height": 41.545,
+  "yaw_applied_deg": -445.0,
+  "final_tris": 31340,
+  "span_xyz_blender": [
+    29.562,
+    32.062,
+    41.945
+  ],
+  "z_range_blender": [
+    -0.4,
+    41.545
+  ],
+  "textures": [
+    "Color:2048x2048",
+    "Foxiangge_metallic-Foxiangge_roughness:2048x2048",
+    "Normal:2048x2048"
+  ],
+  "bytes": 8268096,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\Foxiangge.glb"
+}

@@ -1,0 +1,21 @@
+{
+  "asset": "TaihuCliff",
+  "raw_tris": 29486,
+  "final_tris": 5512,
+  "span_xyz_blender": [
+    3.913,
+    3.859,
+    9.308
+  ],
+  "z_range_blender": [
+    -0.8,
+    8.508
+  ],
+  "textures": [
+    "TaihuCliff_basecolor:1024x1024",
+    "TaihuCliff_normal:1024x1024",
+    "TaihuCliff_rm:1024x1024"
+  ],
+  "bytes": 1009660,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\TaihuCliff.glb"
+}

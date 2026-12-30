@@ -6,6 +6,8 @@ extends Node
 ## and UI one-shots (camera shutter, palace lantern ignition).
 
 const WIND_BUS_NAME := "WinterWindBus"
+const SKATE_GLIDE_BUS_NAME := "SkateGlideBus"
+const SKATE_CARVE_BUS_NAME := "SkateCarveBus"
 
 @export var walker_path: NodePath
 @export var atmosphere_path: NodePath
@@ -25,10 +27,19 @@ var _ice_creaks: Array[AudioStream] = []
 var _shutter_stream: AudioStream
 var _lamp_ignite_stream: AudioStream
 var _snow_pack_stream: AudioStream
+var _skate_glide_stream: AudioStream
+var _skate_carve_stream: AudioStream
+var _skate_grind_stream: AudioStream
+var _skate_djump_stream: AudioStream
+var _skate_land_stream: AudioStream
 
 var _wind_player: AudioStreamPlayer
 var _hush_player: AudioStreamPlayer
 var _ice_player: AudioStreamPlayer
+var _skate_glide_player: AudioStreamPlayer
+var _skate_carve_player: AudioStreamPlayer
+var _skate_grind_player: AudioStreamPlayer
+var _skate_sfx_player: AudioStreamPlayer
 var _step_players: Array[AudioStreamPlayer] = []
 var _step_pool_cursor: int = 0
 var _ui_player: AudioStreamPlayer
@@ -42,6 +53,14 @@ var _ice_creak_timer: float = 12.0
 
 var _wind_bus_idx: int = -1
 var _wind_lpf: AudioEffectLowPassFilter
+var _skate_glide_bus_idx: int = -1
+var _skate_glide_lpf: AudioEffectLowPassFilter
+var _skate_carve_bus_idx: int = -1
+var _skate_carve_lpf: AudioEffectLowPassFilter
+var _skate_djump_count: int = 0
+var _skate_land_count: int = 0
+var _skate_ollie_count: int = 0
+var _last_skate_surface: String = "snow"
 
 var _target_shelter: float = 0.0
 var _current_shelter: float = 0.0
@@ -222,6 +241,171 @@ func _setup_wind_bus() -> void:
 		_wind_lpf.resonance = 0.55
 		AudioServer.add_bus_effect(_wind_bus_idx, _wind_lpf)
 
+	var g_res := _ensure_lpf_bus(SKATE_GLIDE_BUS_NAME, 1850.0, 0.50)
+	_skate_glide_bus_idx = int(g_res["idx"])
+	_skate_glide_lpf = g_res["lpf"] as AudioEffectLowPassFilter
+
+	var c_res := _ensure_lpf_bus(SKATE_CARVE_BUS_NAME, 1600.0, 0.65)
+	_skate_carve_bus_idx = int(c_res["idx"])
+	_skate_carve_lpf = c_res["lpf"] as AudioEffectLowPassFilter
+
+
+func _ensure_lpf_bus(bus_name: String, init_cutoff: float, init_res: float) -> Dictionary:
+	var idx := AudioServer.get_bus_index(bus_name)
+	if idx == -1:
+		AudioServer.add_bus()
+		idx = AudioServer.get_bus_count() - 1
+		AudioServer.set_bus_name(idx, bus_name)
+		AudioServer.set_bus_send(idx, "Master")
+	var lpf: AudioEffectLowPassFilter = null
+	for i in range(AudioServer.get_bus_effect_count(idx)):
+		var fx := AudioServer.get_bus_effect(idx, i)
+		if fx is AudioEffectLowPassFilter:
+			lpf = fx
+			break
+	if lpf == null:
+		lpf = AudioEffectLowPassFilter.new()
+		lpf.cutoff_hz = init_cutoff
+		lpf.resonance = init_res
+		AudioServer.add_bus_effect(idx, lpf)
+	return {"idx": idx, "lpf": lpf}
+
+
+func _load_wav_disk_first(res_path: String, make_loop: bool = false) -> AudioStream:
+	var stream: AudioStream = null
+	var abs_path := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_path):
+		stream = AudioStreamWAV.load_from_file(abs_path)
+	if stream == null and ResourceLoader.exists(res_path):
+		var res := ResourceLoader.load(res_path)
+		if res is AudioStream:
+			stream = res
+	if make_loop and stream is AudioStreamWAV:
+		var wav := (stream as AudioStreamWAV).duplicate() as AudioStreamWAV
+		var bytes_per_sample := 2 if wav.format == AudioStreamWAV.FORMAT_16_BITS else 1
+		var channels := 2 if wav.stereo else 1
+		var frame_size := maxi(1, bytes_per_sample * channels)
+		@warning_ignore("integer_division")
+		var frame_count := wav.data.size() / frame_size
+		wav.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		wav.loop_begin = 0
+		wav.loop_end = frame_count
+		return wav
+	return stream
+
+
+func update_skate_audio(
+	active: bool,
+	grounded: bool,
+	grinding: bool,
+	speed: float,
+	lat_slip: float,
+	edging: float,
+	braking: bool,
+	surface_kind: String,
+	delta: float
+) -> void:
+	_last_skate_surface = surface_kind
+	var w := 1.0 - exp(-12.0 * maxf(delta, 0.005))
+
+	# 1. Low-freq continuous glide bed (speed -> volume/pitch, surface -> LPF cutoff)
+	var glide_on := active and grounded and not grinding and speed > 0.25
+	if _skate_glide_player != null:
+		var spd_n := clampf(speed / 6.2, 0.0, 1.0)
+		var target_db := lerpf(-34.0, -7.0, spd_n) if glide_on else -80.0
+		var target_pitch := lerpf(0.78, 1.24, spd_n)
+		var target_cut := 1850.0 if surface_kind == "snow" else (3600.0 if surface_kind == "ice" else 2550.0)
+		_skate_glide_player.volume_db = lerpf(_skate_glide_player.volume_db, target_db, w)
+		_skate_glide_player.pitch_scale = lerpf(_skate_glide_player.pitch_scale, target_pitch, w)
+		if _skate_glide_lpf != null:
+			_skate_glide_lpf.cutoff_hz = lerpf(_skate_glide_lpf.cutoff_hz, target_cut, w)
+		if glide_on and _skate_glide_player.stream != null and not _skate_glide_player.playing:
+			_skate_glide_player.play()
+		elif not glide_on and _skate_glide_player.playing and _skate_glide_player.volume_db < -68.0:
+			_skate_glide_player.stop()
+
+	# 2. High-freq edge carve/scrape track (lat_slip + edging + braking -> volume & LPF cutoff)
+	var carve_intensity := clampf(absf(lat_slip) / 1.45 + edging * 0.45 + (0.75 if braking else 0.0), 0.0, 1.5)
+	var carve_n := clampf(carve_intensity / 1.25, 0.0, 1.0)
+	var carve_on := active and grounded and not grinding and speed > 0.35
+	if _skate_carve_player != null:
+		var surf_bonus := 2.0 if surface_kind == "ice" else (0.0 if surface_kind == "snow" else -1.5)
+		var c_db := lerpf(-42.0, -6.0 + surf_bonus, carve_n) if carve_on else -80.0
+		var c_pitch := lerpf(0.86, 1.32, clampf(carve_n * 0.7 + clampf(speed / 7.5, 0.0, 1.0) * 0.3, 0.0, 1.0))
+		var c_cut := lerpf(1450.0, 9400.0, carve_n)
+		_skate_carve_player.volume_db = lerpf(_skate_carve_player.volume_db, c_db, w)
+		_skate_carve_player.pitch_scale = lerpf(_skate_carve_player.pitch_scale, c_pitch, w)
+		if _skate_carve_lpf != null:
+			_skate_carve_lpf.cutoff_hz = lerpf(_skate_carve_lpf.cutoff_hz, c_cut, w)
+		if carve_on and _skate_carve_player.stream != null and not _skate_carve_player.playing:
+			_skate_carve_player.play()
+		elif not carve_on and _skate_carve_player.playing and _skate_carve_player.volume_db < -68.0:
+			_skate_carve_player.stop()
+
+	# 3. Marble balustrade Grind loop
+	var grind_on := active and grinding and speed > 0.4
+	if _skate_grind_player != null:
+		var g_n := clampf(speed / 5.5, 0.0, 1.0)
+		var gr_db := lerpf(-20.0, -7.5, g_n) if grind_on else -80.0
+		var gr_pitch := lerpf(0.90, 1.28, g_n)
+		_skate_grind_player.volume_db = lerpf(_skate_grind_player.volume_db, gr_db, w)
+		_skate_grind_player.pitch_scale = lerpf(_skate_grind_player.pitch_scale, gr_pitch, w)
+		if grind_on and _skate_grind_player.stream != null and not _skate_grind_player.playing:
+			_skate_grind_player.play()
+		elif not grind_on and _skate_grind_player.playing and _skate_grind_player.volume_db < -68.0:
+			_skate_grind_player.stop()
+
+
+func play_skate_double_jump() -> void:
+	_skate_djump_count += 1
+	if _skate_sfx_player == null or _skate_djump_stream == null:
+		return
+	_skate_sfx_player.stream = _skate_djump_stream
+	_skate_sfx_player.pitch_scale = _rng.randf_range(0.98, 1.08)
+	_skate_sfx_player.volume_db = -5.5
+	_skate_sfx_player.play()
+
+
+func play_skate_land(impact_spd: float, surface_kind: String) -> void:
+	_skate_land_count += 1
+	if _skate_sfx_player == null or _skate_land_stream == null:
+		return
+	_skate_sfx_player.stream = _skate_land_stream
+	var p := 0.92 if surface_kind == "snow" else (1.16 if surface_kind == "ice" else 1.06)
+	_skate_sfx_player.pitch_scale = p + _rng.randf_range(-0.04, 0.04)
+	_skate_sfx_player.volume_db = lerpf(-13.0, -4.5, clampf(impact_spd / 7.5, 0.0, 1.0))
+	_skate_sfx_player.play()
+
+
+func play_skate_ollie(surface_kind: String) -> void:
+	_skate_ollie_count += 1
+	if _skate_sfx_player == null or _snow_pack_stream == null:
+		return
+	_skate_sfx_player.stream = _snow_pack_stream
+	_skate_sfx_player.pitch_scale = 1.24 if surface_kind == "ice" else 1.08
+	_skate_sfx_player.volume_db = -7.5
+	_skate_sfx_player.play()
+
+
+func get_skate_audio_telemetry() -> Dictionary:
+	return {
+		"glide_active": _skate_glide_player != null and _skate_glide_player.playing,
+		"glide_db": _skate_glide_player.volume_db if _skate_glide_player != null else -80.0,
+		"glide_pitch": _skate_glide_player.pitch_scale if _skate_glide_player != null else 1.0,
+		"glide_cutoff": _skate_glide_lpf.cutoff_hz if _skate_glide_lpf != null else 0.0,
+		"carve_active": _skate_carve_player != null and _skate_carve_player.playing,
+		"carve_db": _skate_carve_player.volume_db if _skate_carve_player != null else -80.0,
+		"carve_pitch": _skate_carve_player.pitch_scale if _skate_carve_player != null else 1.0,
+		"carve_cutoff": _skate_carve_lpf.cutoff_hz if _skate_carve_lpf != null else 0.0,
+		"grind_active": _skate_grind_player != null and _skate_grind_player.playing,
+		"grind_db": _skate_grind_player.volume_db if _skate_grind_player != null else -80.0,
+		"djump_count": _skate_djump_count,
+		"land_count": _skate_land_count,
+		"ollie_count": _skate_ollie_count,
+		"surface": _last_skate_surface,
+		"assets_ready": _skate_glide_stream != null and _skate_carve_stream != null and _skate_grind_stream != null and _skate_djump_stream != null and _skate_land_stream != null,
+	}
+
 
 func _load_wav(res_path: String, make_loop: bool = false) -> AudioStream:
 	var stream: AudioStream = null
@@ -263,6 +447,12 @@ func _load_audio_assets() -> void:
 	_lamp_ignite_stream = _load_wav("res://assets/audio/ui/lamp_ignite.wav")
 	_snow_pack_stream = _load_wav("res://assets/audio/ui/snow_pack.wav")
 
+	_skate_glide_stream = _load_wav_disk_first("res://assets/audio/skate/snow_glide_loop.wav", true)
+	_skate_carve_stream = _load_wav_disk_first("res://assets/audio/skate/edge_carve_loop.wav", true)
+	_skate_grind_stream = _load_wav_disk_first("res://assets/audio/skate/grind_marble_loop.wav", true)
+	_skate_djump_stream = _load_wav_disk_first("res://assets/audio/skate/double_jump_whoosh.wav", false)
+	_skate_land_stream = _load_wav_disk_first("res://assets/audio/skate/land_snow_thud.wav", false)
+
 	_ice_creaks.clear()
 	for i in range(1, 3):
 		var s_ice := _load_wav("res://assets/audio/ambience/ice_creak_%02d.wav" % i)
@@ -295,6 +485,44 @@ func _build_players() -> void:
 	_ice_player.name = "IceCreakPlayer"
 	_ice_player.bus = WIND_BUS_NAME
 	add_child(_ice_player)
+
+	_skate_glide_player = AudioStreamPlayer.new()
+	_skate_glide_player.name = "SkateGlidePlayer"
+	_skate_glide_player.bus = SKATE_GLIDE_BUS_NAME
+	_skate_glide_player.stream = _skate_glide_stream
+	_skate_glide_player.volume_db = -80.0
+	_skate_glide_player.finished.connect(func() -> void:
+		if _skate_glide_player.stream != null and _skate_glide_player.volume_db > -60.0:
+			_skate_glide_player.play()
+	)
+	add_child(_skate_glide_player)
+
+	_skate_carve_player = AudioStreamPlayer.new()
+	_skate_carve_player.name = "SkateCarvePlayer"
+	_skate_carve_player.bus = SKATE_CARVE_BUS_NAME
+	_skate_carve_player.stream = _skate_carve_stream
+	_skate_carve_player.volume_db = -80.0
+	_skate_carve_player.finished.connect(func() -> void:
+		if _skate_carve_player.stream != null and _skate_carve_player.volume_db > -60.0:
+			_skate_carve_player.play()
+	)
+	add_child(_skate_carve_player)
+
+	_skate_grind_player = AudioStreamPlayer.new()
+	_skate_grind_player.name = "SkateGrindPlayer"
+	_skate_grind_player.bus = "Master"
+	_skate_grind_player.stream = _skate_grind_stream
+	_skate_grind_player.volume_db = -80.0
+	_skate_grind_player.finished.connect(func() -> void:
+		if _skate_grind_player.stream != null and _skate_grind_player.volume_db > -60.0:
+			_skate_grind_player.play()
+	)
+	add_child(_skate_grind_player)
+
+	_skate_sfx_player = AudioStreamPlayer.new()
+	_skate_sfx_player.name = "SkateSfxPlayer"
+	_skate_sfx_player.bus = "Master"
+	add_child(_skate_sfx_player)
 
 	_step_players.clear()
 	for i in range(3):

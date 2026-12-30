@@ -205,6 +205,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		var kc := (event as InputEventKey).keycode
 		if kc == KEY_G and not _is_open and _walker:
+			var photo_active := _photo_mode != null and "is_active" in _photo_mode and bool(_photo_mode.get("is_active"))
+			var skate_node := _walker.get_node_or_null("SkateStateModule")
+			if not photo_active and skate_node != null and skate_node.has_method("is_on_ice_for_ribbon") and bool(skate_node.call("is_on_ice_for_ribbon")):
+				return
 			if not _echo.remember(_walker, _history):
 				_show_toast("昨日之我 · 先拍下自己，再移开一两步，按 G 重逢")
 			get_viewport().set_input_as_handled()

@@ -43,6 +43,14 @@ static func is_packed_snow(world_x: float, world_z: float) -> bool:
 	return snow_mask_at(world_x, world_z) >= 0.50
 
 
+static func surface_height_at(world_x: float, world_z: float, base_ice_y: float = -1.194) -> float:
+	var wp := Vector2(world_x, world_z)
+	var mask := snow_mask_at(world_x, world_z)
+	var mound := _fbm2(wp * 0.38 + Vector2(2.4, 7.1))
+	var ridge := _fbm2(wp * 1.12 + Vector2(8.6, 3.3))
+	return base_ice_y + mask * (0.092 + mound * 0.178 + ridge * 0.062)
+
+
 static func _hash21(p: Vector2) -> float:
 	p = Vector2(_fract(p.x * 123.34), _fract(p.y * 456.21))
 	p += Vector2(p.dot(p + Vector2(45.32, 45.32)), p.dot(p + Vector2(45.32, 45.32)))

@@ -4,6 +4,17 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 // Frozen Kunming Lake PBR shader (V2.1):
 // Seamless 3-scale rotated domain-warped mirror sampling + real PBR normal/roughness/snow-normal maps,
 // deep translucent cracked ice, wind-blown snowdrifts, strong glossy/matte contrast, and atmosphere tint.
+global uniform sampler2D snow_trail_tex : filter_linear, repeat_disable;
+global uniform vec2 snow_trail_origin;
+global uniform float snow_trail_size;
+global uniform float snow_trail_active;
+global uniform vec3 sun_dir_world;
+global uniform vec3 sun_color_world;
+global uniform vec3 lantern_glint_tint;
+global uniform float lantern_glint_intensity;
+global uniform vec3 local_lamp_pos;
+global uniform float local_lamp_energy;
+
 uniform sampler2D ice_texture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_texture : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform float normal_scale : hint_range(0.0, 2.0) = 0.90;
@@ -140,7 +151,18 @@ void vertex() {
 	snow_mask = clamp(max(snow_mask, shore_band), 0.0, 1.0);
 	float mound = fbm2(wp * 0.38 + vec2(2.4, 7.1));
 	float ridge = fbm2(wp * 1.12 + vec2(8.6, 3.3));
-	VERTEX.y += snow_mask * (0.092 + mound * 0.178 + ridge * 0.062);
+	float snow_h = snow_mask * (0.092 + mound * 0.178 + ridge * 0.062);
+	if (snow_trail_active > 0.5 && snow_mask > 0.15) {
+		vec2 tr_uv = (wp - snow_trail_origin) / max(snow_trail_size, 1.0) + vec2(0.5);
+		float edge_x = smoothstep(0.02, 0.06, tr_uv.x) * smoothstep(0.98, 0.94, tr_uv.x);
+		float edge_y = smoothstep(0.02, 0.06, tr_uv.y) * smoothstep(0.98, 0.94, tr_uv.y);
+		float tr_mask = edge_x * edge_y * smoothstep(0.15, 0.50, snow_mask);
+		if (tr_mask > 0.001) {
+			vec2 tr = textureLod(snow_trail_tex, tr_uv, 0.0).rg;
+			snow_h += (-tr.r * 0.055 + tr.g * 0.028) * tr_mask;
+		}
+	}
+	VERTEX.y += snow_h;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 
@@ -299,6 +321,33 @@ void fragment() {
 		world_bump += vec3(sn_xy.x, 0.0, -sn_xy.y);
 	}
 
+	// M3: Dynamic snowskate groove relief on lake snowdrifts
+	float tr_groove = 0.0;
+	float tr_berm = 0.0;
+	if (snow_trail_active > 0.5 && snow_mask > 0.15) {
+		vec2 tr_uv = (wp - snow_trail_origin) / max(snow_trail_size, 1.0) + vec2(0.5);
+		float edge_x = smoothstep(0.02, 0.06, tr_uv.x) * smoothstep(0.98, 0.94, tr_uv.x);
+		float edge_y = smoothstep(0.02, 0.06, tr_uv.y) * smoothstep(0.98, 0.94, tr_uv.y);
+		float tr_m = edge_x * edge_y * smoothstep(0.15, 0.50, snow_mask);
+		if (tr_m > 0.001) {
+			vec2 tc = texture(snow_trail_tex, tr_uv).rg;
+			if (tc.r + tc.g > 0.002) {
+				float tx = 1.0 / 1024.0;
+				vec2 tl = texture(snow_trail_tex, tr_uv + vec2(-tx, 0.0)).rg;
+				vec2 trr = texture(snow_trail_tex, tr_uv + vec2(tx, 0.0)).rg;
+				vec2 td = texture(snow_trail_tex, tr_uv + vec2(0.0, -tx)).rg;
+				vec2 tu = texture(snow_trail_tex, tr_uv + vec2(0.0, tx)).rg;
+				float hc_l = -tl.r * 0.055 + tl.g * 0.028;
+				float hc_r = -trr.r * 0.055 + trr.g * 0.028;
+				float hc_d = -td.r * 0.055 + td.g * 0.028;
+				float hc_u = -tu.r * 0.055 + tu.g * 0.028;
+				world_bump += vec3(hc_l - hc_r, 0.0, hc_d - hc_u) * (14.5 * tr_m);
+				tr_groove = tc.r * tr_m;
+				tr_berm = tc.g * tr_m;
+			}
+		}
+	}
+
 	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(world_bump, 0.0)).xyz);
 
 	// Strong PBR roughness contrast: glossy reflective ice (~0.10..0.18) vs frosted cracks vs matte snow (~0.85)
@@ -313,6 +362,9 @@ void fragment() {
 		0.40
 	);
 	float eff_snow_rough = clamp(snow_roughness * mix(0.86, 1.04, snow_r_tex), 0.60, 1.0);
+	eff_snow_rough = mix(eff_snow_rough, 0.58, tr_groove * 0.62);
+	surface_albedo *= mix(vec3(1.0), vec3(0.72, 0.79, 0.90), tr_groove * 0.72);
+	surface_albedo += vec3(0.045, 0.05, 0.055) * tr_berm;
 
 	float frost_rough = mix(cracked_ice_rough, eff_snow_rough * 0.78, frost_halo * 0.58);
 	float final_roughness = mix(frost_rough, eff_snow_rough, snow_mask);
@@ -323,13 +375,49 @@ void fragment() {
 	// Strictly glossy bare-ice mask so powdery snowdrifts stay crisp silvery-blue at night
 	float glossy_ice = pow(clamp(1.0 - snow_mask, 0.0, 1.0), 2.5) * (1.0 - frost_halo * 0.88);
 
-	// Subtle snow micro-sparkle near the promenade
-	float dist_fade = 1.0 - smoothstep(18.0, 75.0, cam_dist);
-	float sparkle_soft = fbm2(wp * 9.4 + vec2(2.1, 6.8));
-	float sparkle_fine = fbm2(wp * 23.0 + vec2(11.4, 3.2));
-	float snow_glint = (smoothstep(0.74, 0.92, sparkle_soft) * 0.62 + smoothstep(0.84, 0.96, sparkle_fine) * 0.42)
-		* snow_mask * dist_fade * (1.0 - night_factor * 0.65);
-	surface_albedo += sun_tint * snow_glint * snow_glint_strength * 0.78;
+	// M4: View-dependent anti-aliased 2-octave circular pinpoint micro-facet snow glitter
+	float dist_fade = 1.0 - smoothstep(10.0, 34.0, cam_dist);
+	float px_w = max(length(dFdx(v_world_pos)), length(dFdy(v_world_pos)));
+	vec3 h_sun = normalize(view_dir_w + normalize(sun_dir_world));
+	vec3 to_lamp = local_lamp_pos - v_world_pos;
+	float lamp_dist = length(to_lamp);
+	float lamp_w = clamp(local_lamp_energy / (1.0 + lamp_dist * lamp_dist * 0.018), 0.0, 1.0);
+	vec3 waterfront_dir = normalize(waterfront_glow_origin - v_world_pos + vec3(0.0, 6.0, 0.0));
+	vec3 lamp_dir = normalize(mix(waterfront_dir, to_lamp / max(lamp_dist, 0.001), lamp_w));
+	vec3 h_lamp = normalize(view_dir_w + lamp_dir);
+
+	float sun_sp = 0.0;
+	float lamp_sp = 0.0;
+	for (int oct = 0; oct < 2; oct++) {
+		float cs = (oct == 0) ? 20.0 : 13.0;
+		float nyq = smoothstep(0.72, 0.16, px_w * cs);
+		if (nyq > 0.005 && dist_fade > 0.005) {
+			vec2 cell_uv = wp * cs + vec2(float(oct) * 29.7, float(oct) * 11.3);
+			vec2 cid = floor(cell_uv);
+			vec2 f_uv = fract(cell_uv);
+			float g = step((oct == 0) ? 0.62 : 0.70, hash21(cid + vec2(7.3, 19.1)));
+			if (g > 0.5) {
+				vec2 dot_pos = vec2(0.22) + 0.56 * vec2(hash21(cid + vec2(2.7, 9.1)), hash21(cid + vec2(11.3, 6.4)));
+				float d_dot = length(f_uv - dot_pos);
+				float radius = (oct == 0) ? 0.15 : 0.12;
+				float pinpoint = pow(clamp(1.0 - d_dot / radius, 0.0, 1.0), 2.4);
+				if (pinpoint > 0.005) {
+					float a = hash21(cid + vec2(3.7, 5.1)) * 6.283185;
+					float tilt = 0.25 + 0.65 * hash21(cid + vec2(13.9, 2.3));
+					vec3 facet = normalize(vec3(cos(a) * tilt, 1.0, sin(a) * tilt));
+					float ow = ((oct == 0) ? 1.0 : 0.78) * nyq * pinpoint;
+					sun_sp += pow(max(dot(facet, h_sun), 0.0), 22.0) * ow;
+					lamp_sp += pow(max(dot(facet, h_lamp), 0.0), 18.0) * ow;
+				}
+			}
+		}
+	}
+	float glint_mask = (snow_mask * 0.92 + frost_halo * 0.35) * dist_fade * snow_glint_strength * 1.4;
+	float day_glint = sun_sp * glint_mask * (1.0 - night_factor * 0.65);
+	float warm_glint = lamp_sp * glint_mask * lantern_glint_intensity * (0.50 + 0.90 * lamp_w);
+	surface_albedo += mix(vec3(0.95, 0.98, 1.0), sun_color_world, 0.25) * day_glint * 1.45;
+	surface_albedo += lantern_glint_tint * warm_glint * 1.35;
+	vec3 warm_glint_em = lantern_glint_tint * warm_glint * 2.1 + vec3(0.95, 0.98, 1.0) * day_glint * 1.15;
 
 	// Painterly warm golden-champagne night reflections concentrated strictly on glossy exposed ice
 	// below the illuminated Longevity Hill waterfront, Foxiangge, and 17-Arch Bridge (ref 07_night_foxiangge.jpeg)
@@ -376,5 +464,5 @@ void fragment() {
 	SPECULAR = mix(0.46, 0.006, snow_mask);
 	CLEARCOAT = exposed_ice * (0.42 + 0.22 * fresnel);
 	CLEARCOAT_ROUGHNESS = mix(0.04, 0.18, crack_mask);
-	EMISSION = night_shimmer;
+	EMISSION = night_shimmer + warm_glint_em;
 }

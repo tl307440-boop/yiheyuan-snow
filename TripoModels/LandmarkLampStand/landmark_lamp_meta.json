@@ -1,0 +1,25 @@
+{
+  "asset": "LandmarkLampStand",
+  "raw_tris": 8780,
+  "chamber_y": 1.492,
+  "chamber_radius": 0.12,
+  "base_radius": 0.469,
+  "total_height": 2.349,
+  "final_tris": 6548,
+  "span_xyz_blender": [
+    0.888,
+    0.961,
+    2.499
+  ],
+  "z_range_blender": [
+    -0.15,
+    2.349
+  ],
+  "textures": [
+    "Color:2048x2048",
+    "LandmarkLampStand_metallic-LandmarkLampStand_roughness:2048x2048",
+    "Normal:2048x2048"
+  ],
+  "bytes": 5483216,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\LandmarkLampStand.glb"
+}

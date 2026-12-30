@@ -67,11 +67,14 @@ var _mat_pedestal_marble_lit: Material
 var _mat_fx_plinth_lit: Material
 var _mat_fx_red_lit: StandardMaterial3D
 var _mat_wisdom_body_lit: Material
+var _mat_b1_pier_limestone: Material
+var _mat_b1_pier_cap: Material
 
 # Staggered lighting tier dictionaries:
 # tier_name -> { "mats", "shader_washes", "std_washes", "lights", "range": Vector2(start, end) }
 var _lighting_tiers: Dictionary = {}
 var _current_night_level: float = 0.0
+var _tiered_override_active: bool = false
 
 
 func _ready() -> void:
@@ -89,6 +92,10 @@ func _ready() -> void:
 	_clear_children(_wisdom_root)
 	_clear_children(_lights_root)
 
+	# Clear cached prototype refs each rebuild
+	_foxiangge_eave_glow_nodes.clear()
+	_hillside_pav_proto.clear()
+
 	_build_hill_terrain()
 	_build_waterfront_gallery()
 	_build_paiyun_hall()
@@ -100,7 +107,23 @@ func _ready() -> void:
 	set_night_lighting(_current_night_level)
 
 
+func set_tiered_illumination_override(active: bool, progress: float = 0.0) -> void:
+	_tiered_override_active = active
+	if active:
+		_apply_night_lighting_internal(progress)
+
+
+func get_current_night_level() -> float:
+	return _current_night_level
+
+
 func set_night_lighting(level: float) -> void:
+	if _tiered_override_active:
+		return
+	_apply_night_lighting_internal(level)
+
+
+func _apply_night_lighting_internal(level: float) -> void:
 	_current_night_level = clampf(level, 0.0, 1.0)
 
 	for tier_name in _lighting_tiers.keys():
@@ -149,6 +172,15 @@ func set_night_lighting(level: float) -> void:
 		_mat_spire_gold.emission_enabled = spire_t > 0.01
 		_mat_spire_gold.emission = Color(1.0, 0.82, 0.42)
 		_mat_spire_gold.emission_energy_multiplier = 2.0 * spire_t
+
+	# Hide Foxiangge eave-glow strips completely during daytime (16:25) so zero dark bands appear
+	for entry_e in _foxiangge_eave_glow_nodes:
+		var tier_d: Dictionary = _lighting_tiers[String(entry_e["tier"])]
+		var r_e: Vector2 = tier_d["range"]
+		var te := _smoothstep(r_e.x, r_e.y, _current_night_level)
+		var nd: Node3D = entry_e["node"]
+		if nd != null:
+			nd.visible = te > 0.005
 
 
 # ------------------------------------------------------------------------------
@@ -284,6 +316,18 @@ func _init_lighting_tiers() -> void:
 	_mat_fx_plinth_lit = _register_snow_wash("foxiangge_1", _mat_marble_snow, Color(1.0, 0.80, 0.44), 0.48)
 	_mat_fx_red_lit = _register_std_wash("foxiangge_1", _mat_vermilion as StandardMaterial3D, Color(1.0, 0.68, 0.30), 0.36)
 	_mat_wisdom_body_lit = _register_snow_wash("foxiangge_3", _mat_ochre_brick, Color(1.0, 0.78, 0.40), 0.42)
+
+	# Cool-grey ashlar limestone & carved marble cap unifying all B1 pavilion piers & WisdomSea base with XumizuoBastion
+	var pier_base := _make_snow_mat(
+		Color(0.82, 0.83, 0.84), 0.88, 0.64, 0.62, 0.20, 0.28, 0.10,
+		_tex_granite_diff, _tex_granite_nor, _tex_granite_rgh, Vector2(1.0, 1.0), 0.72, 0.22, 0.58
+	)
+	_mat_b1_pier_limestone = _register_snow_wash("pedestal", pier_base, Color(1.0, 0.78, 0.42), 0.18)
+	var cap_base := _make_snow_mat(
+		Color(0.88, 0.88, 0.87), 0.80, 0.76, 0.52, 0.22, 0.28, 0.12,
+		null, _tex_granite_nor, _tex_granite_rgh, Vector2(1.0, 1.0), 0.42, 0.24, 0.62
+	)
+	_mat_b1_pier_cap = _register_snow_wash("pedestal", cap_base, Color(1.0, 0.80, 0.44), 0.22)
 
 
 func _register_snow_wash(
@@ -630,12 +674,41 @@ func _build_paiyun_hall() -> void:
 		_append_box(st_glow, Vector3(-5.9, sy + 0.55, sz), Vector3(0.38, 0.42, 6.2))
 		_append_box(st_glow, Vector3(5.9, sy + 0.55, sz), Vector3(0.38, 0.42, 6.2))
 
-	# Lower Terrace: Second Palace Gate Hall (z = 44.0, base y = 7.4)
-	_append_box(st_stone, Vector3(0.0, 5.2, 44.0), Vector3(28.0, 5.2, 12.0))
-	_append_box(st_red, Vector3(0.0, 10.6, 44.0), Vector3(22.0, 5.6, 9.2))
-	_append_box(st_win, Vector3(0.0, 10.3, 48.7), Vector3(17.5, 3.0, 0.25))
-	_append_curved_gable_roof(st_roof, Vector3(0.0, 13.4, 44.0), 26.8, 13.4, 4.2)
-	_append_box(st_glow, Vector3(0.0, 13.0, 49.4), Vector3(24.4, 0.74, 0.48))
+	# Lower Terrace: Second Palace Gate Hall -> replaced with B1 ChevronGatePavilion.glb (z = 44.0)
+	_append_box(st_stone, Vector3(0.0, 3.8, 44.0), Vector3(22.5, 4.6, 13.5))
+	var cg_meta := _load_json_meta(CHEVRON_GATE_META_PATH)
+	var cg_scale := 0.78
+	var cg_pos := Vector3(0.0, 5.4, 44.0)
+	var cg_model := _load_glb_scene_disk_first(CHEVRON_GATE_GLB_PATH)
+	if cg_model != null:
+		var cg_node := Node3D.new()
+		cg_node.name = "ChevronGatePavilionNode"
+		cg_node.position = cg_pos
+		cg_node.scale = Vector3.ONE * cg_scale
+		_paiyun_root.add_child(cg_node)
+		cg_model.name = "ChevronGatePavilionModel"
+		cg_node.add_child(cg_model)
+		_wrap_pbr_snow_model(cg_model, "paiyun", 0.24, 0.70, 0.54, 0.80)
+		_add_box_collider(cg_node, "ChevronGateCollider", Vector3(0.0, 8.0, 0.0), Vector3(20.0, 16.0, 12.0))
+		var cg_eave: Dictionary = cg_meta.get("eave", {"y": 13.46, "half_x": 7.5, "half_y": 5.19})
+		var st_cg_g := SurfaceTool.new()
+		st_cg_g.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_append_rect_ring_band(
+			st_cg_g,
+			float(cg_eave.get("y", 13.46)) - 0.10,
+			float(cg_eave.get("half_x", 7.5)) * 0.94,
+			float(cg_eave.get("half_y", 5.19)) * 0.94,
+			0.48
+		)
+		var cg_glow_mi := _commit_mesh(cg_node, "ChevronGateEavesGlow", st_cg_g, mat_eaves_glow, false)
+		cg_glow_mi.visible = false
+		_foxiangge_eave_glow_nodes.append({"tier": "paiyun", "node": cg_glow_mi})
+	else:
+		# Fallback if GLB missing
+		_append_box(st_red, Vector3(0.0, 10.6, 44.0), Vector3(22.0, 5.6, 9.2))
+		_append_box(st_win, Vector3(0.0, 10.3, 48.7), Vector3(17.5, 3.0, 0.25))
+		_append_curved_gable_roof(st_roof, Vector3(0.0, 13.4, 44.0), 26.8, 13.4, 4.2)
+		_append_box(st_glow, Vector3(0.0, 13.0, 49.4), Vector3(24.4, 0.74, 0.48))
 
 	# Upper Terrace: Grand Main Paiyun Hall (排云殿) (z = 29.0, base y = 13.5)
 	_append_box(st_stone, Vector3(0.0, 10.5, 29.0), Vector3(42.0, 7.2, 18.0))
@@ -675,213 +748,478 @@ func _build_paiyun_hall() -> void:
 # ------------------------------------------------------------------------------
 
 func _build_xumizuo_pedestal() -> void:
-	var mat_ped_glow := _register_tier_emissive("pedestal", Color(1.0, 0.80, 0.44), 3.6)
+	var mat_ped_glow := _register_tier_emissive("pedestal", Color(1.0, 0.80, 0.44), 3.1)
 
 	var st_stone := SurfaceTool.new()
 	st_stone.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_marble := SurfaceTool.new()
-	st_marble.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_red := SurfaceTool.new()
-	st_red.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_roof := SurfaceTool.new()
-	st_roof.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_glow := SurfaceTool.new()
 	st_glow.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	# Massive battered trapezoidal limestone retaining bastion (y = 14.0 .. 44.5, z = -15 .. +13)
-	_append_tapered_box(st_stone, Vector3(0.0, 29.25, -1.0), Vector2(54.0, 30.0), Vector2(46.5, 25.5), 30.5)
-	# Carved protruding horizontal stone cornice lip & red upper parapet along terrace edge
-	_append_box(st_marble, Vector3(0.0, 44.3, -1.0), Vector3(48.0, 1.1, 26.8))
-	_append_box(st_red, Vector3(0.0, 45.7, 12.1), Vector3(46.8, 1.8, 0.7))
-	_append_box(st_red, Vector3(-23.2, 45.7, -1.0), Vector3(0.7, 1.8, 25.8))
-	_append_box(st_red, Vector3(23.2, 45.7, -1.0), Vector3(0.7, 1.8, 25.8))
-	_append_box(st_marble, Vector3(0.0, 46.75, 12.1), Vector3(47.2, 0.45, 0.95))
+	var xm_meta := _load_json_meta(XUMIZUO_META_PATH)
+	var deck_y := float(xm_meta.get("deck_y", 30.539))
+	var cornice_y := float(xm_meta.get("cornice_y", 29.639))
+	var xm_pos := Vector3(0.0, 44.5 - deck_y, -0.8)
+	var xm_model := _load_glb_scene_disk_first(XUMIZUO_GLB_PATH)
+	if xm_model != null:
+		var xm_node := Node3D.new()
+		xm_node.name = "XumizuoBastionNode"
+		xm_node.position = xm_pos
+		_pedestal_root.add_child(xm_node)
+		xm_model.name = "XumizuoBastionModel"
+		xm_node.add_child(xm_model)
+		_wrap_pbr_snow_model(xm_model, "pedestal", 0.28, 0.66, 0.56, 0.78)
+		_add_box_collider(xm_node, "XumizuoCollider", Vector3(0.0, deck_y * 0.5, 0.0), Vector3(48.0, deck_y, 34.0))
+	else:
+		_append_tapered_box(st_stone, Vector3(0.0, 29.25, -1.0), Vector2(54.0, 30.0), Vector2(46.5, 25.5), 30.5)
 
-	# Warm golden architectural cornice uplight rim under the main platform lip
-	_append_box(st_glow, Vector3(0.0, 43.4, 12.6), Vector3(46.0, 0.65, 0.45))
-
-	# Iconic Projecting Central Gable Masonry Bastion + Twin Angled Diagonal Staircases (/\)
-	# Matches the unmistakable chevron silhouette across the front face in 05/06/07 refs!
-	var z_front := 16.4
-	var z_back := 10.6
-	var y_base := 16.0
-	var y_eave := 22.0
-	var y_apex := 39.2
-	var half_span := 22.5
-
-	# Pentagonal front masonry bastion face (flat base up to y_eave, pitched /\ triangle to y_apex)
-	var bl := Vector3(-half_span, y_base, z_front)
-	var br := Vector3(half_span, y_base, z_front)
-	var ml := Vector3(-half_span, y_eave, z_front)
-	var mr := Vector3(half_span, y_eave, z_front)
-	var ap := Vector3(0.0, y_apex, z_front)
-
-	# Lower rectangular front masonry wall
-	_add_quad(st_stone, bl, br, mr, ml)
-	# Upper chevron triangle front masonry wall (CW viewed from +Z: ml -> ap -> mr)
-	st_stone.set_uv(Vector2(0.0, 0.0))
-	st_stone.add_vertex(ml)
-	st_stone.set_uv(Vector2(0.5, 1.0))
-	st_stone.add_vertex(ap)
-	st_stone.set_uv(Vector2(1.0, 0.0))
-	st_stone.add_vertex(mr)
-
-	# Sloped top decks & side cheeks of the projecting twin diagonal stairways
-	var bl_b := Vector3(-half_span, y_base, z_back)
-	var br_b := Vector3(half_span, y_base, z_back)
-	var ml_b := Vector3(-half_span, y_eave, z_back)
-	var mr_b := Vector3(half_span, y_eave, z_back)
-	var ap_b := Vector3(0.0, y_apex, z_back)
-
-	# Left & right vertical cheeks
-	_add_quad(st_stone, bl_b, bl, ml, ml_b)
-	_add_quad(st_stone, br, br_b, mr_b, mr)
-	# Twin angled stair slope decks (snow-catching!)
-	_add_quad(st_stone, ml, ap, ap_b, ml_b)
-	_add_quad(st_stone, ap, mr, mr_b, ap_b)
-
-	# Smooth inclined stone stair stringer parapets + warm night glow strips climbing both /\ arms
+	# Restrained daytime-hidden warm golden cornice uplight rim tucked below upper marble lip
+	var glow_world_y := xm_pos.y + cornice_y - 0.15
+	_append_box(st_glow, Vector3(0.0, glow_world_y, 14.5), Vector3(44.0, 0.48, 0.38))
+	_append_box(st_glow, Vector3(0.0, 44.2, 15.2), Vector3(11.0, 0.44, 0.38))
+	# Diagonal subtle warm handrail glow along the /\ twin switchback stair arms
+	var z_stair := 17.1
 	for side in [-1.0, 1.0]:
-		var x_bot: float = side * half_span
-		var x_top := 0.0
-		_append_sloped_beam(
-			st_marble,
-			Vector3(x_bot, y_eave + 0.85, z_front - 0.35),
-			Vector3(x_top, y_apex + 0.85, z_front - 0.35),
-			1.65,
-			0.75
-		)
+		var x_bot: float = side * 21.5
 		_append_sloped_beam(
 			st_glow,
-			Vector3(x_bot, y_eave + 1.65, z_front + 0.08),
-			Vector3(x_top, y_apex + 1.65, z_front + 0.08),
-			0.62,
-			0.42
+			Vector3(x_bot, 22.8, z_stair),
+			Vector3(0.0, 40.4, z_stair),
+			0.40,
+			0.28
 		)
 
-	# Ceremonial Red Arched Gate Pavilion crowning the /\ chevron apex
-	_append_box(st_red, Vector3(0.0, y_apex + 2.3, z_front - 2.6), Vector3(8.2, 4.8, 5.2))
-	_append_curved_gable_roof(st_roof, Vector3(0.0, y_apex + 4.7, z_front - 2.6), 10.6, 7.6, 2.5)
-	_append_box(st_glow, Vector3(0.0, y_apex + 4.35, z_front + 0.3), Vector3(8.8, 0.65, 0.44))
+	var xm_glow_mi := _commit_mesh(_pedestal_root, "XumizuoNightGlow", st_glow, mat_ped_glow, false)
+	xm_glow_mi.visible = false
+	_foxiangge_eave_glow_nodes.append({"tier": "pedestal", "node": xm_glow_mi})
 
-	# Flanking corner terrace watch pavilions at top left/right edges of the Xumizuo bastion
-	for side in [-1.0, 1.0]:
-		var cx: float = side * 24.5
-		var cz := 4.5
-		_append_box(st_stone, Vector3(cx, 35.0, cz), Vector3(9.0, 19.0, 10.0))
-		_append_box(st_red, Vector3(cx, 47.0, cz), Vector3(6.8, 4.8, 6.8))
-		_append_curved_gable_roof(st_roof, Vector3(cx, 49.4, cz), 9.4, 9.4, 2.8)
-		_append_box(st_glow, Vector3(cx, 49.0, cz + 3.8), Vector3(7.6, 0.56, 0.38))
+	# Flanking corner terrace watch pavilions (shared HillsidePavilion.glb on cool ashlar limestone wing piers + marble caps)
+	var st_cap := SurfaceTool.new()
+	st_cap.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var corner_pavs := [
+		Vector3(-28.4, 39.8, -1.2),
+		Vector3(28.4, 39.8, -1.2),
+	]
+	for i in range(corner_pavs.size()):
+		var cp: Vector3 = corner_pavs[i]
+		_append_box_world_uv(st_stone, cp + Vector3(0.0, -10.8, 0.0), Vector3(9.4, 21.2, 9.8), 0.14)
+		_append_box_world_uv(st_cap, cp + Vector3(0.0, -0.05, 0.0), Vector3(10.3, 0.72, 10.6), 0.18)
+		_spawn_hillside_pavilion(_pedestal_root, "XumizuoCornerPavilion_%d" % i, cp + Vector3(0.0, 0.28, 0.0), 0.86, 0.0 if i == 0 else PI, "pedestal")
 
-	_commit_mesh(_pedestal_root, "XumizuoMasonry", st_stone, _mat_pedestal_stone_lit)
-	_commit_mesh(_pedestal_root, "XumizuoMarbleTrim", st_marble, _mat_pedestal_marble_lit)
-	_commit_mesh(_pedestal_root, "XumizuoParapets", st_red, _mat_paiyun_red_lit)
-	_commit_mesh(_pedestal_root, "XumizuoPavilionRoofs", st_roof, _mat_roof_grey)
-	_commit_mesh(_pedestal_root, "XumizuoNightGlow", st_glow, mat_ped_glow, false)
+	_commit_mesh(_pedestal_root, "XumizuoCornerPiers", st_stone, _mat_b1_pier_limestone)
+	_commit_mesh(_pedestal_root, "XumizuoCornerPierCaps", st_cap, _mat_b1_pier_cap)
 
-	# Rich warm golden architectural floodlighting bathing the monumental limestone bastion & /\ stairs
-	_add_tier_light("pedestal", Vector3(0.0, 31.0, 24.5), Color(1.0, 0.78, 0.42), 44.0, 66.0)
-	_add_tier_light("pedestal", Vector3(-16.5, 29.0, 22.0), Color(1.0, 0.76, 0.40), 28.0, 54.0)
-	_add_tier_light("pedestal", Vector3(16.5, 29.0, 22.0), Color(1.0, 0.76, 0.40), 28.0, 54.0)
+	# Restrained warm golden architectural floodlighting (preserves carving relief without white washout)
+	_add_tier_light("pedestal", Vector3(0.0, 31.5, 26.2), Color(1.0, 0.78, 0.42), 26.0, 60.0)
+	_add_tier_light("pedestal", Vector3(-18.0, 29.0, 23.5), Color(1.0, 0.76, 0.40), 15.0, 48.0)
+	_add_tier_light("pedestal", Vector3(18.0, 29.0, 23.5), Color(1.0, 0.76, 0.40), 15.0, 48.0)
 
 
 # ------------------------------------------------------------------------------
 # 5. 3-Story Octagonal Tower of Buddhist Incense (佛香阁) ("foxiangge_1..3")
+#    Replaced with refined Tripo/Blender Foxiangge.glb + measured eave lighting
 # ------------------------------------------------------------------------------
 
+const FOXIANGGE_GLB_PATH := "res://TripoModels/Foxiangge/Foxiangge.glb"
+const FOXIANGGE_META_PATH := "res://TripoModels/Foxiangge/foxiangge_meta.json"
+const WISDOM_SEA_GLB_PATH := "res://TripoModels/WisdomSea/WisdomSea.glb"
+const WISDOM_SEA_META_PATH := "res://TripoModels/WisdomSea/wisdom_sea_meta.json"
+const HILLSIDE_PAV_GLB_PATH := "res://TripoModels/HillsidePavilion/HillsidePavilion.glb"
+const HILLSIDE_PAV_META_PATH := "res://TripoModels/HillsidePavilion/hillside_pavilion_meta.json"
+const CHEVRON_GATE_GLB_PATH := "res://TripoModels/ChevronGatePavilion/ChevronGatePavilion.glb"
+const CHEVRON_GATE_META_PATH := "res://TripoModels/ChevronGatePavilion/chevron_gate_pavilion_meta.json"
+const XUMIZUO_GLB_PATH := "res://TripoModels/XumizuoBastion/XumizuoBastion.glb"
+const XUMIZUO_META_PATH := "res://TripoModels/XumizuoBastion/xumizuo_bastion_meta.json"
+const TAIHU_CLIFF_GLB_PATH := "res://TripoModels/TaihuCliff/TaihuCliff.glb"
+const FLORA_PINE_PATH := "res://assets/models/foliage/PineAncient_LOD.glb"
+const FLORA_CYPRESS_PATH := "res://assets/models/foliage/CypressAncient_LOD.glb"
+const FLORA_DECID_PATH := "res://assets/models/foliage/WinterDeciduous_LOD.glb"
+const FLORA_SHRUB_PATH := "res://assets/models/foliage/SlopeShrubCluster_LOD.glb"
+
+var _foxiangge_eave_glow_nodes: Array[Dictionary] = []
+var _hillside_pav_proto: Dictionary = {}
+
+
 func _build_foxiangge() -> void:
-	var fx_pos := Vector3(0.0, 44.5, -2.5)
+	_foxiangge_eave_glow_nodes.clear()
+	var fx_pos := Vector3(0.0, 44.55, -5.2)
 	var tower := Node3D.new()
 	tower.name = "FoxianggeTower"
 	tower.position = fx_pos
 	_foxiangge_root.add_child(tower)
 
-	var st_plinth := SurfaceTool.new()
-	st_plinth.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_red := SurfaceTool.new()
-	st_red.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_dark := SurfaceTool.new()
-	st_dark.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_dougong := SurfaceTool.new()
-	st_dougong.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_roof := SurfaceTool.new()
-	st_roof.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_spire := SurfaceTool.new()
-	st_spire.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var meta := _load_json_meta(FOXIANGGE_META_PATH)
+	var y1 := float(meta.get("y1", 15.6))
+	var y2 := float(meta.get("y2", 26.8))
+	var y3 := float(meta.get("y3", 36.2))
+	var r1 := float(meta.get("r1", 12.2))
+	var r2 := float(meta.get("r2", 10.6))
+	var r3 := float(meta.get("r3", 9.0))
+	var plinth_r := clampf(float(meta.get("plinth_radius", 13.5)), 9.0, 18.0)
 
-	# 3 dedicated per-story emissive glow groups for staggered illumination
-	# Luminous champagne-gold eaves + warm amber backlit colonnade galleries (matches 07_night_foxiangge.jpeg)
-	var mat_f1_eave := _register_tier_emissive("foxiangge_1", Color(1.0, 0.80, 0.42), 3.7)
-	var mat_f1_core := _register_tier_emissive("foxiangge_1", Color(1.0, 0.62, 0.24), 2.05, Color(0.22, 0.09, 0.07))
-	var mat_f2_eave := _register_tier_emissive("foxiangge_2", Color(1.0, 0.81, 0.44), 3.9)
-	var mat_f2_core := _register_tier_emissive("foxiangge_2", Color(1.0, 0.64, 0.26), 2.15, Color(0.22, 0.09, 0.07))
-	var mat_f3_eave := _register_tier_emissive("foxiangge_3", Color(1.0, 0.82, 0.46), 4.2)
-	var mat_f3_core := _register_tier_emissive("foxiangge_3", Color(1.0, 0.68, 0.28), 2.25, Color(0.22, 0.09, 0.07))
+	var fx_model := _load_glb_scene_disk_first(FOXIANGGE_GLB_PATH)
+	if fx_model != null:
+		fx_model.name = "FoxianggeModel"
+		tower.add_child(fx_model)
+		_apply_foxiangge_snow_materials(fx_model)
+	else:
+		push_warning("Foxiangge.glb missing at %s; using minimal stone plinth placeholder" % FOXIANGGE_GLB_PATH)
+		var st_fb := SurfaceTool.new()
+		st_fb.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_append_oct_prism(st_fb, Vector3(0.0, 18.0, 0.0), 14.0, 9.0, 36.0)
+		_commit_mesh(tower, "FoxianggeFallback", st_fb, _mat_fx_plinth_lit)
 
-	var st_f1_eave := SurfaceTool.new()
-	st_f1_eave.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_f1_core := SurfaceTool.new()
-	st_f1_core.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_f2_eave := SurfaceTool.new()
-	st_f2_eave.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_f2_core := SurfaceTool.new()
-	st_f2_core.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_f3_eave := SurfaceTool.new()
-	st_f3_eave.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_f3_core := SurfaceTool.new()
-	st_f3_core.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Fitted StaticBody3D octagon approximation around the base plinth
+	var sb := StaticBody3D.new()
+	sb.name = "FoxianggeCollider"
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var cyl := CylinderShape3D.new()
+	cyl.radius = plinth_r * 0.92
+	cyl.height = 42.0
+	cs.shape = cyl
+	cs.position = Vector3(0.0, 21.0, 0.0)
+	sb.add_child(cs)
+	tower.add_child(sb)
 
-	# Octagonal Marble Plinth & Balustrade (local y = 0.0 .. 3.8)
-	_append_oct_prism(st_plinth, Vector3(0.0, 1.9, 0.0), 16.4, 15.6, 3.8)
-	_append_oct_ring_wall(st_plinth, 3.8, 15.3, 14.7, 1.15)
+	# Octagonal warm golden eave-light strips aligned strictly under real measured y1/y2/y3.
+	# Unlit strips stay hidden in daytime (16:25) via visible = (t > 0.005) inside _apply_night_lighting_internal.
+	var mat_f1_eave := _register_tier_emissive("foxiangge_1", Color(1.0, 0.80, 0.42), 3.6)
+	var mat_f2_eave := _register_tier_emissive("foxiangge_2", Color(1.0, 0.81, 0.44), 3.85)
+	var mat_f3_eave := _register_tier_emissive("foxiangge_3", Color(1.0, 0.82, 0.46), 4.15)
+	var mat_f1_core := _register_tier_emissive("foxiangge_1", Color(1.0, 0.64, 0.26), 1.95, Color(0.22, 0.09, 0.07))
+	var mat_f2_core := _register_tier_emissive("foxiangge_2", Color(1.0, 0.66, 0.28), 2.05, Color(0.22, 0.09, 0.07))
+	var mat_f3_core := _register_tier_emissive("foxiangge_3", Color(1.0, 0.70, 0.30), 2.20, Color(0.22, 0.09, 0.07))
 
-	# --- STORY 1 (local y = 3.8 .. 18.8: Main Floor 1 + Waist Mezzanine Eave 1B) ---
-	_add_foxiangge_story(
-		st_red, st_dark, st_dougong, st_roof, st_f1_eave, st_f1_core,
-		3.8, 10.2, 12.2, 14.0, 19.2, 11.4, 4.4
+	var specs := [
+		["foxiangge_1", "Foxiangge1_EavesGlow", y1, r1, 0.56, mat_f1_eave, y1 - 3.6, r1 * 0.74, 2.2, mat_f1_core],
+		["foxiangge_2", "Foxiangge2_EavesGlow", y2, r2, 0.52, mat_f2_eave, y2 - 3.2, r2 * 0.74, 2.0, mat_f2_core],
+		["foxiangge_3", "Foxiangge3_EavesGlow", y3, r3, 0.48, mat_f3_eave, y3 - 2.8, r3 * 0.72, 1.8, mat_f3_core],
+	]
+	for sp in specs:
+		var t_name: String = sp[0]
+		var st_ring := SurfaceTool.new()
+		st_ring.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_append_oct_ring_band(st_ring, float(sp[2]), float(sp[3]), float(sp[4]))
+		var mi_e := _commit_mesh(tower, String(sp[1]), st_ring, sp[5], false)
+		mi_e.visible = false
+		_foxiangge_eave_glow_nodes.append({"tier": t_name, "node": mi_e})
+
+		var st_core := SurfaceTool.new()
+		st_core.begin(Mesh.PRIMITIVE_TRIANGLES)
+		_append_oct_ring_band(st_core, float(sp[6]), float(sp[7]), float(sp[8]))
+		var mi_c := _commit_mesh(tower, String(sp[1]).replace("Eaves", "Core"), st_core, sp[9], false)
+		mi_c.visible = false
+		_foxiangge_eave_glow_nodes.append({"tier": t_name, "node": mi_c})
+
+	# Shadowless warm golden architectural uplights outside viewer-facing side of each story
+	_add_tier_light("foxiangge_1", fx_pos + Vector3(0.0, y1 - 1.5, r1 + 8.5), Color(1.0, 0.78, 0.40), 32.0, 56.0)
+	_add_tier_light("foxiangge_2", fx_pos + Vector3(0.0, y2 - 1.2, r2 + 8.0), Color(1.0, 0.80, 0.42), 28.0, 52.0)
+	_add_tier_light("foxiangge_3", fx_pos + Vector3(0.0, y3 - 1.0, r3 + 7.5), Color(1.0, 0.82, 0.44), 26.0, 48.0)
+
+
+func _apply_foxiangge_snow_materials(model_root: Node) -> void:
+	var stack: Array[Node] = [model_root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			var mi := cur as MeshInstance3D
+			var mesh := mi.mesh
+			for s in range(mesh.get_surface_count()):
+				var src := mesh.surface_get_material(s)
+				if src is StandardMaterial3D:
+					var std := src as StandardMaterial3D
+					# Keep gleaming gilded finial lightning rod pure bare metal (no snow crust!)
+					if std.resource_name.to_lower().contains("goldenfinial") or std.metallic > 0.75:
+						_mat_spire_gold = std
+						continue
+					var sm := ShaderMaterial.new()
+					sm.shader = _snow_shader
+					sm.set_shader_parameter("albedo_color", std.albedo_color)
+					sm.set_shader_parameter("roughness_val", 0.78)
+					sm.set_shader_parameter("metallic_val", 1.0 if std.roughness_texture != null else std.metallic)
+					sm.set_shader_parameter("orm_packed", std.roughness_texture != null)
+					# 65%-75% upward-normal snow coverage revealing imperial yellow tiles & green eaves!
+					sm.set_shader_parameter("snow_amount", 0.80)
+					sm.set_shader_parameter("snow_max_opacity", 0.70)
+					sm.set_shader_parameter("snow_threshold", 0.54)
+					sm.set_shader_parameter("snow_softness", 0.22)
+					sm.set_shader_parameter("snow_color", Vector3(0.92, 0.95, 0.99))
+					sm.set_shader_parameter("glint_strength", 0.14)
+					sm.set_shader_parameter("noise_scale", 0.30)
+					sm.set_shader_parameter("snow_uv_scale", 0.24)
+					sm.set_shader_parameter("emission_color", Vector3(1.0, 0.78, 0.42))
+					sm.set_shader_parameter("emission_strength", 0.0)
+					if std.albedo_texture != null:
+						sm.set_shader_parameter("albedo_texture", std.albedo_texture)
+					if std.normal_texture != null:
+						sm.set_shader_parameter("normal_texture", std.normal_texture)
+						sm.set_shader_parameter("normal_scale", 0.85)
+					if std.roughness_texture != null:
+						sm.set_shader_parameter("roughness_texture", std.roughness_texture)
+					if _tex_snow_diff != null:
+						sm.set_shader_parameter("snow_albedo_texture", _tex_snow_diff)
+					if _tex_snow_nor != null:
+						sm.set_shader_parameter("snow_normal_texture", _tex_snow_nor)
+						sm.set_shader_parameter("snow_normal_scale", 0.60)
+					if _tex_snow_rgh != null:
+						sm.set_shader_parameter("snow_roughness_texture", _tex_snow_rgh)
+					mi.set_surface_override_material(s, sm)
+					var tier: Dictionary = _lighting_tiers["foxiangge_1"]
+					tier["shader_washes"].append({"mat": sm, "max_energy": 0.22})
+		for ch in cur.get_children():
+			stack.append(ch)
+
+
+func _wrap_pbr_snow_model(
+	model_root: Node,
+	tier_name: String,
+	wash_energy: float,
+	snow_max_op: float,
+	snow_thresh: float,
+	snow_amt: float,
+	tint_col: Color = Color.WHITE
+) -> void:
+	var stack: Array[Node] = [model_root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			var mi := cur as MeshInstance3D
+			var mesh := mi.mesh
+			for s in range(mesh.get_surface_count()):
+				var src := mesh.surface_get_material(s)
+				if src is StandardMaterial3D:
+					var std := src as StandardMaterial3D
+					var mlow := std.resource_name.to_lower()
+					if mlow.contains("goldenfinial") or std.metallic > 0.75:
+						continue
+					var sm := _build_b1_snow_shader_mat(std, tier_name, wash_energy, snow_max_op, snow_thresh, snow_amt, tint_col)
+					mi.set_surface_override_material(s, sm)
+		for ch in cur.get_children():
+			stack.append(ch)
+
+
+func _build_b1_snow_shader_mat(
+	std: StandardMaterial3D,
+	tier_name: String,
+	wash_energy: float,
+	snow_max_op: float,
+	snow_thresh: float,
+	snow_amt: float,
+	tint_col: Color = Color.WHITE
+) -> ShaderMaterial:
+	var mlow := std.resource_name.to_lower()
+	var sm := ShaderMaterial.new()
+	sm.shader = _snow_shader
+	var eff_tint := tint_col
+	var eff_snow_amt := snow_amt
+	var eff_snow_op := snow_max_op
+	var eff_snow_thr := snow_thresh
+	var eff_rough := 0.78
+	var eff_noise_str := 0.22
+
+	if mlow.contains("b1_wisdomdoordark"):
+		eff_snow_amt = 0.0
+		eff_snow_op = 0.0
+		eff_rough = 0.76
+	elif mlow.contains("b1_wisdomfriezeteal"):
+		eff_tint = Color(0.84, 0.90, 0.88)
+		eff_snow_op = 0.34
+		eff_snow_thr = 0.74
+		eff_rough = 0.68
+		eff_noise_str = 0.16
+	elif mlow.contains("b1_wisdomroofgold"):
+		eff_tint = Color(0.88, 0.66, 0.34)
+		eff_snow_op = 0.56
+		eff_snow_thr = 0.64
+		eff_rough = 0.46
+	elif mlow.contains("b1_footlimestone"):
+		eff_snow_op = 0.74
+		eff_rough = 0.88
+
+	sm.set_shader_parameter("albedo_color", std.albedo_color * eff_tint)
+	sm.set_shader_parameter("roughness_val", eff_rough)
+	sm.set_shader_parameter("metallic_val", 1.0 if std.roughness_texture != null else std.metallic)
+	sm.set_shader_parameter("orm_packed", std.roughness_texture != null)
+	sm.set_shader_parameter("snow_amount", eff_snow_amt)
+	sm.set_shader_parameter("snow_max_opacity", eff_snow_op)
+	sm.set_shader_parameter("snow_threshold", eff_snow_thr)
+	sm.set_shader_parameter("snow_softness", 0.22)
+	sm.set_shader_parameter("snow_color", Vector3(0.92, 0.95, 0.99))
+	sm.set_shader_parameter("glint_strength", 0.14)
+	sm.set_shader_parameter("noise_scale", 0.30)
+	sm.set_shader_parameter("noise_strength", eff_noise_str)
+	sm.set_shader_parameter("snow_uv_scale", 0.24)
+	sm.set_shader_parameter("emission_color", Vector3(1.0, 0.78, 0.42))
+	sm.set_shader_parameter("emission_strength", 0.0)
+	if std.albedo_texture != null:
+		sm.set_shader_parameter("albedo_texture", std.albedo_texture)
+	if std.normal_texture != null:
+		sm.set_shader_parameter("normal_texture", std.normal_texture)
+		sm.set_shader_parameter("normal_scale", 0.85)
+	if std.roughness_texture != null:
+		sm.set_shader_parameter("roughness_texture", std.roughness_texture)
+	if _tex_snow_diff != null:
+		sm.set_shader_parameter("snow_albedo_texture", _tex_snow_diff)
+	if _tex_snow_nor != null:
+		sm.set_shader_parameter("snow_normal_texture", _tex_snow_nor)
+		sm.set_shader_parameter("snow_normal_scale", 0.60)
+	if _tex_snow_rgh != null:
+		sm.set_shader_parameter("snow_roughness_texture", _tex_snow_rgh)
+	if tier_name != "" and _lighting_tiers.has(tier_name) and wash_energy > 0.001:
+		var tier: Dictionary = _lighting_tiers[tier_name]
+		tier["shader_washes"].append({"mat": sm, "max_energy": wash_energy})
+	return sm
+
+
+func _append_rect_ring_band(st: SurfaceTool, y_center: float, hx: float, hz: float, height: float) -> void:
+	var hy := height * 0.5
+	# Front (+Z), Right (+X), Back (-Z), Left (-X)
+	_add_quad(st, Vector3(-hx, y_center - hy, hz), Vector3(hx, y_center - hy, hz), Vector3(hx, y_center + hy, hz), Vector3(-hx, y_center + hy, hz))
+	_add_quad(st, Vector3(hx, y_center - hy, hz), Vector3(hx, y_center - hy, -hz), Vector3(hx, y_center + hy, -hz), Vector3(hx, y_center + hy, hz))
+	_add_quad(st, Vector3(hx, y_center - hy, -hz), Vector3(-hx, y_center - hy, -hz), Vector3(-hx, y_center + hy, -hz), Vector3(hx, y_center + hy, -hz))
+	_add_quad(st, Vector3(-hx, y_center - hy, -hz), Vector3(-hx, y_center - hy, hz), Vector3(-hx, y_center + hy, hz), Vector3(-hx, y_center + hy, -hz))
+
+
+func _add_box_collider(parent: Node3D, col_name: String, center: Vector3, size: Vector3) -> void:
+	var sb := StaticBody3D.new()
+	sb.name = col_name
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = size
+	cs.shape = bs
+	cs.position = center
+	sb.add_child(cs)
+	parent.add_child(sb)
+
+
+func _ensure_hillside_pav_proto(tier_name: String) -> Dictionary:
+	if not _hillside_pav_proto.is_empty():
+		return _hillside_pav_proto
+	var proto_scene := _load_glb_scene_disk_first(HILLSIDE_PAV_GLB_PATH)
+	if proto_scene == null:
+		return {}
+	var entries: Array[Dictionary] = []
+	var stack: Array[Node] = [proto_scene]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			var mi := cur as MeshInstance3D
+			var mesh := mi.mesh
+			var mats: Array[Material] = []
+			for s in range(mesh.get_surface_count()):
+				var src := mesh.surface_get_material(s)
+				if src is StandardMaterial3D:
+					var std := src as StandardMaterial3D
+					if std.resource_name.to_lower().contains("goldenfinial") or std.metallic > 0.75:
+						mats.append(std)
+					else:
+						mats.append(_build_b1_snow_shader_mat(std, tier_name, 0.28, 0.70, 0.54, 0.80))
+				else:
+					mats.append(src)
+			entries.append({"mesh": mesh, "mats": mats})
+		for ch in cur.get_children():
+			stack.append(ch)
+	proto_scene.free()
+	var meta := _load_json_meta(HILLSIDE_PAV_META_PATH)
+	var mat_eave := _register_tier_emissive(tier_name, Color(1.0, 0.80, 0.42), 2.8)
+	_hillside_pav_proto = {"parts": entries, "meta": meta, "mat_eave": mat_eave}
+	return _hillside_pav_proto
+
+
+func _spawn_hillside_pavilion(parent: Node3D, node_name: String, pos: Vector3, scale_v: float, yaw: float, tier_name: String) -> Node3D:
+	var proto := _ensure_hillside_pav_proto(tier_name)
+	if proto.is_empty():
+		return null
+	var root_n := Node3D.new()
+	root_n.name = node_name
+	root_n.position = pos
+	root_n.rotation.y = yaw
+	root_n.scale = Vector3.ONE * scale_v
+	parent.add_child(root_n)
+
+	var parts: Array = proto["parts"]
+	for idx in range(parts.size()):
+		var pe: Dictionary = parts[idx]
+		var mi := MeshInstance3D.new()
+		mi.name = "PavMesh_%d" % idx
+		mi.mesh = pe["mesh"]
+		var mats: Array = pe["mats"]
+		for s in range(mats.size()):
+			mi.set_surface_override_material(s, mats[s])
+		root_n.add_child(mi)
+
+	var pmeta: Dictionary = proto["meta"]
+	var ev1: Dictionary = pmeta.get("eave1", {"y": 5.915, "half_x": 4.38, "half_y": 3.91})
+	var st_g := SurfaceTool.new()
+	st_g.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_rect_ring_band(
+		st_g,
+		float(ev1.get("y", 5.915)) - 0.12,
+		float(ev1.get("half_x", 4.38)) * 0.88,
+		float(ev1.get("half_y", 3.91)) * 0.88,
+		0.36
 	)
-	# Waist eave / mezzanine skirt (classic 4-eave Foxiangge layered rhythm)
-	_add_foxiangge_story(
-		st_red, st_dark, st_dougong, st_roof, st_f1_eave, st_f1_core,
-		14.0, 4.8, 11.0, 12.2, 17.2, 10.4, 3.3
-	)
+	var glow_mi := _commit_mesh(root_n, "PavEavesGlow", st_g, proto["mat_eave"], false)
+	glow_mi.visible = false
+	_foxiangge_eave_glow_nodes.append({"tier": tier_name, "node": glow_mi})
+	_add_box_collider(root_n, "PavCollider", Vector3(0.0, 5.2, 0.0), Vector3(8.2, 10.4, 8.2))
+	return root_n
 
-	# --- STORY 2 (local y = 18.8 .. 29.6) ---
-	_add_foxiangge_story(
-		st_red, st_dark, st_dougong, st_roof, st_f2_eave, st_f2_core,
-		18.8, 10.4, 10.0, 11.4, 16.0, 8.8, 4.0
-	)
 
-	# --- STORY 3 (local y = 29.2 .. 38.8) + OCTAGONAL PYRAMIDAL SWEPT ROOF (38.8 .. 51.5) ---
-	_add_foxiangge_story(
-		st_red, st_dark, st_dougong, st_roof, st_f3_eave, st_f3_core,
-		29.2, 9.6, 8.2, 9.5, 14.2, 0.75, 12.8, true
-	)
+func _append_oct_ring_band(st: SurfaceTool, y_center: float, radius: float, height: float) -> void:
+	var hy := height * 0.5
+	for i in range(8):
+		var a0 := float(i) / 8.0 * TAU + PI / 8.0
+		var a1 := float(i + 1) / 8.0 * TAU + PI / 8.0
+		var b0 := Vector3(cos(a0) * radius, y_center - hy, sin(a0) * radius)
+		var b1 := Vector3(cos(a1) * radius, y_center - hy, sin(a1) * radius)
+		var t1 := Vector3(cos(a1) * radius, y_center + hy, sin(a1) * radius)
+		var t0 := Vector3(cos(a0) * radius, y_center + hy, sin(a0) * radius)
+		_add_quad(st, b1, b0, t0, t1)
 
-	# --- GLEAMING GOLDEN SPIRE / BAODING (local y = 51.4 .. 58.6 -> world y ~ 102m!) ---
-	_append_oct_prism(st_spire, Vector3(0.0, 52.0, 0.0), 1.65, 1.15, 1.4)
-	_append_oct_prism(st_spire, Vector3(0.0, 53.6, 0.0), 1.25, 1.45, 1.8)
-	_append_oct_prism(st_spire, Vector3(0.0, 55.2, 0.0), 1.45, 0.55, 1.6)
-	_append_oct_prism(st_spire, Vector3(0.0, 57.2, 0.0), 0.42, 0.06, 2.8)
 
-	_commit_mesh(tower, "FoxianggePlinth", st_plinth, _mat_fx_plinth_lit)
-	_commit_mesh(tower, "FoxianggeColumnsAndRailings", st_red, _mat_fx_red_lit)
-	_commit_mesh(tower, "FoxianggeCoreWalls", st_dark, _mat_dark_wood)
-	_commit_mesh(tower, "FoxianggeDougongFrieze", st_dougong, _mat_dougong)
-	_commit_mesh(tower, "FoxianggeOctagonalRoofs", st_roof, _mat_roof_grey)
-	_commit_mesh(tower, "FoxianggeGoldenSpire", st_spire, _mat_spire_gold)
+func _load_json_meta(res_path: String) -> Dictionary:
+	var abs_p := ProjectSettings.globalize_path(res_path)
+	if not FileAccess.file_exists(abs_p):
+		return {}
+	var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(abs_p))
+	return parsed if parsed is Dictionary else {}
 
-	_commit_mesh(tower, "Foxiangge1_EavesGlow", st_f1_eave, mat_f1_eave, false)
-	_commit_mesh(tower, "Foxiangge1_CoreGlow", st_f1_core, mat_f1_core, false)
-	_commit_mesh(tower, "Foxiangge2_EavesGlow", st_f2_eave, mat_f2_eave, false)
-	_commit_mesh(tower, "Foxiangge2_CoreGlow", st_f2_core, mat_f2_core, false)
-	_commit_mesh(tower, "Foxiangge3_EavesGlow", st_f3_eave, mat_f3_eave, false)
-	_commit_mesh(tower, "Foxiangge3_CoreGlow", st_f3_core, mat_f3_core, false)
 
-	# Warm golden architectural uplight OmniLight3Ds mounted outside the viewer-facing side of each story
-	_add_tier_light("foxiangge_1", fx_pos + Vector3(0.0, 12.0, 20.5), Color(1.0, 0.78, 0.40), 30.0, 56.0)
-	_add_tier_light("foxiangge_2", fx_pos + Vector3(0.0, 24.5, 18.5), Color(1.0, 0.80, 0.42), 28.0, 52.0)
-	_add_tier_light("foxiangge_3", fx_pos + Vector3(0.0, 35.5, 16.5), Color(1.0, 0.82, 0.44), 26.0, 48.0)
+func _load_glb_scene_disk_first(res_path: String) -> Node3D:
+	var abs_p := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_p):
+		var doc := GLTFDocument.new()
+		var st := GLTFState.new()
+		if doc.append_from_file(abs_p, st) == OK:
+			var sc := doc.generate_scene(st) as Node3D
+			if sc != null:
+				return sc
+	if ResourceLoader.exists(res_path):
+		var pk := ResourceLoader.load(res_path) as PackedScene
+		if pk != null:
+			return pk.instantiate() as Node3D
+	return null
+
+
+func _extract_mesh_disk_first(res_path: String) -> Mesh:
+	var n := _load_glb_scene_disk_first(res_path)
+	if n == null:
+		return null
+	var found: Mesh = null
+	var stack: Array[Node] = [n]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			found = (cur as MeshInstance3D).mesh
+			break
+		for ch in cur.get_children():
+			stack.append(ch)
+	n.free()
+	return found
 
 
 func _add_foxiangge_story(
@@ -939,93 +1277,216 @@ func _add_foxiangge_story(
 # ------------------------------------------------------------------------------
 
 func _build_wisdom_sea_and_flanks() -> void:
-	var mat_ws_glow := _register_tier_emissive("foxiangge_3", Color(1.0, 0.80, 0.42), 3.6)
-	var mat_flank_glow := _register_tier_emissive("pedestal", Color(1.0, 0.78, 0.40), 3.0)
+	var mat_ws_glow := _register_tier_emissive("foxiangge_3", Color(1.0, 0.80, 0.42), 3.1)
 
 	var st_stone := SurfaceTool.new()
 	st_stone.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_ochre := SurfaceTool.new()
-	st_ochre.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_gold_roof := SurfaceTool.new()
-	st_gold_roof.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_red := SurfaceTool.new()
-	st_red.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_grey_roof := SurfaceTool.new()
-	st_grey_roof.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var st_ws_glow := SurfaceTool.new()
 	st_ws_glow.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var st_flank_glow := SurfaceTool.new()
-	st_flank_glow.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	# Rear Wisdom Sea (智慧海) perched high on the snow-pine crest behind & right of Foxiangge
-	var ws_pos := Vector3(26.5, 56.5, -35.0)
-	_append_box(st_stone, ws_pos + Vector3(0.0, -3.5, 0.0), Vector3(29.0, 9.0, 17.5))
-	# Two-story imperial glazed-ochre hall body
-	_append_box(st_ochre, ws_pos + Vector3(0.0, 5.2, 0.0), Vector3(24.5, 10.5, 13.0))
-	# Red arched window recesses along the upper facade
-	for wi in range(5):
-		var wx := lerpf(-8.6, 8.6, float(wi) / 4.0)
-		_append_box(st_red, ws_pos + Vector3(wx, 5.8, 6.62), Vector3(2.2, 4.2, 0.32))
-	# Sweeping imperial golden-yellow glazed double-eave curved roof dusted with snow
-	_append_curved_gable_roof(st_gold_roof, ws_pos + Vector3(0.0, 10.4, 0.0), 28.8, 16.4, 3.4)
-	_append_box(st_ochre, ws_pos + Vector3(0.0, 13.0, 0.0), Vector3(18.5, 2.4, 9.0))
-	_append_curved_gable_roof(st_gold_roof, ws_pos + Vector3(0.0, 14.1, 0.0), 23.2, 12.8, 4.4)
-	# Warm night eaves accent on Wisdom Sea
-	_append_box(st_ws_glow, ws_pos + Vector3(0.0, 10.0, 7.6), Vector3(25.8, 0.72, 0.46))
-	_append_box(st_ws_glow, ws_pos + Vector3(0.0, 13.7, 5.8), Vector3(20.8, 0.64, 0.42))
+	var ws_pos := Vector3(26.5, 53.8, -34.5)
+	var st_cap := SurfaceTool.new()
+	st_cap.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_box_world_uv(st_stone, ws_pos + Vector3(0.0, -3.5, 0.0), Vector3(26.5, 7.2, 23.0), 0.12)
+	_append_box_world_uv(st_cap, ws_pos + Vector3(0.0, -0.15, 0.0), Vector3(27.2, 0.55, 23.6), 0.16)
 
-	# Winding red imperial garden courtyard walls & tiered hillside side pavilions (matches 05/06/07)
+	var ws_meta := _load_json_meta(WISDOM_SEA_META_PATH)
+	var ws_model := _load_glb_scene_disk_first(WISDOM_SEA_GLB_PATH)
+	if ws_model != null:
+		var ws_node := Node3D.new()
+		ws_node.name = "WisdomSeaNode"
+		ws_node.position = ws_pos
+		_wisdom_root.add_child(ws_node)
+		ws_model.name = "WisdomSeaModel"
+		ws_node.add_child(ws_model)
+		_wrap_pbr_snow_model(ws_model, "foxiangge_3", 0.24, 0.70, 0.54, 0.80)
+		_add_box_collider(ws_node, "WisdomSeaCollider", Vector3(0.0, 10.5, 0.0), Vector3(21.0, 21.0, 18.0))
+
+		var ev1: Dictionary = ws_meta.get("eave1", {"y": 11.443, "half_x": 9.545, "half_y": 8.43})
+		var ev2: Dictionary = ws_meta.get("eave2", {"y": 16.372, "half_x": 8.126, "half_y": 7.011})
+		_append_rect_ring_band(
+			st_ws_glow,
+			float(ev1.get("y", 11.443)) - 0.14,
+			float(ev1.get("half_x", 9.545)) * 0.90,
+			float(ev1.get("half_y", 8.43)) * 0.90,
+			0.48
+		)
+		_append_rect_ring_band(
+			st_ws_glow,
+			float(ev2.get("y", 16.372)) - 0.14,
+			float(ev2.get("half_x", 8.126)) * 0.90,
+			float(ev2.get("half_y", 7.011)) * 0.90,
+			0.42
+		)
+		var ws_glow_mi := _commit_mesh(ws_node, "WisdomSeaNightGlow", st_ws_glow, mat_ws_glow, false)
+		ws_glow_mi.visible = false
+		_foxiangge_eave_glow_nodes.append({"tier": "foxiangge_3", "node": ws_glow_mi})
+
+	# 4 Hillside Flanking Pavilions (shared HillsidePavilion.glb, nestled into slopes)
 	var flank_pavilions: Array = [
-		[44.0, 10.0, 11.5, 8.2, 5.2],
-		[62.0, 18.0, 10.0, 7.6, 4.6],
-		[-44.0, 14.0, 11.0, 8.0, 4.8],
-		[-28.0, 20.0, 9.2, 7.2, 4.4],
+		[44.0, 10.0, 1.04, 0.22],
+		[62.0, 18.0, 0.92, -0.35],
+		[-44.0, 14.0, 1.00, 0.30],
+		[-28.0, 20.0, 0.88, -0.18],
 	]
-	for fp in flank_pavilions:
+	for idx in range(flank_pavilions.size()):
+		var fp: Array = flank_pavilions[idx]
 		var fx: float = fp[0]
 		var fz: float = fp[1]
-		var fw: float = fp[2]
-		var fd: float = fp[3]
-		var fh: float = fp[4]
-		var fy := _sample_hill_height(fx, fz)
-		_append_box(st_stone, Vector3(fx, fy - 1.5, fz), Vector3(fw * 1.12, 6.0, fd * 1.12))
-		_append_box(st_red, Vector3(fx, fy + 1.5 + fh * 0.5, fz), Vector3(fw * 0.84, fh, fd * 0.78))
-		_append_curved_gable_roof(st_grey_roof, Vector3(fx, fy + 1.5 + fh, fz), fw * 1.16, fd * 1.16, 3.0)
-		_append_box(st_flank_glow, Vector3(fx, fy + 1.2 + fh, fz + fd * 0.46), Vector3(fw * 0.92, 0.38, 0.32))
+		var fsc: float = fp[2]
+		var fyaw: float = fp[3]
+		var fy := _sample_hill_height(fx, fz) - 0.15
+		_append_box_world_uv(st_stone, Vector3(fx, fy - 2.9, fz), Vector3(10.0 * fsc, 6.2, 10.0 * fsc), 0.14)
+		_append_box_world_uv(st_cap, Vector3(fx, fy - 0.02, fz), Vector3(10.8 * fsc, 0.55, 10.8 * fsc), 0.18)
+		_spawn_hillside_pavilion(_wisdom_root, "HillsidePavilion_%d" % idx, Vector3(fx, fy + 0.22, fz), fsc, fyaw, "pedestal")
 
-	# Red palace terrace walls connecting Wisdom Sea down the right shoulder ridge
-	for wi in range(5):
-		var wx := lerpf(38.0, 68.0, float(wi) / 4.0)
-		var wz := lerpf(-24.0, -8.0, float(wi) / 4.0)
+	_commit_mesh(_wisdom_root, "WisdomSeaBase", st_stone, _mat_b1_pier_limestone)
+	_commit_mesh(_wisdom_root, "WisdomSeaBaseCaps", st_cap, _mat_b1_pier_cap)
+
+	# Clustered Taihu Limestone Cliff Rockery (MultiMeshInstance3D, replaces bare dirt slope & old red walls)
+	_build_taihu_cliff_rockery()
+
+	_add_tier_light("foxiangge_3", ws_pos + Vector3(0.0, 12.0, 13.5), Color(1.0, 0.80, 0.42), 14.0, 40.0)
+
+
+func _build_taihu_cliff_rockery() -> void:
+	var raw_scene := _load_glb_scene_disk_first(TAIHU_CLIFF_GLB_PATH)
+	if raw_scene == null:
+		push_warning("TaihuCliff.glb missing at %s" % TAIHU_CLIFF_GLB_PATH)
+		return
+	var src_mesh: Mesh = null
+	var stack: Array[Node] = [raw_scene]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
+			src_mesh = (cur as MeshInstance3D).mesh
+			break
+		for ch in cur.get_children():
+			stack.append(ch)
+	if src_mesh == null:
+		raw_scene.free()
+		return
+	var rock_mesh := src_mesh.duplicate() as Mesh
+	for s in range(rock_mesh.get_surface_count()):
+		var smat := rock_mesh.surface_get_material(s)
+		if smat is StandardMaterial3D:
+			var rsm := _build_b1_snow_shader_mat(smat as StandardMaterial3D, "", 0.0, 0.72, 0.56, 0.78, Color(0.86, 0.87, 0.89))
+			rsm.set_shader_parameter("instance_tint_strength", 0.24)
+			rsm.set_shader_parameter("instance_snow_strength", 0.14)
+			rock_mesh.surface_set_material(s, rsm)
+	raw_scene.free()
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20260418
+	var xforms: Array[Transform3D] = []
+	var customs: Array[Color] = []
+
+	# Zone A: Rugged cliff bank directly beneath WisdomSea hiding the bare brown dirt slope
+	# Keep front marble stairs & 3 red arches (x in [16..34], z < -20.5) clear and legible!
+	for _i in range(18):
+		var rx := rng.randf_range(12.5, 43.0)
+		var rz := rng.randf_range(-21.0, -7.5)
+		var ry := _sample_hill_height(rx, rz)
+		var sx := rng.randf_range(1.25, 2.35)
+		var sy := rng.randf_range(0.72, 1.32)
+		var sz := rng.randf_range(1.20, 2.15)
+		var bs := Basis.from_euler(Vector3(rng.randf_range(-0.10, 0.10), rng.randf_range(0.0, TAU), rng.randf_range(-0.10, 0.10))).scaled(Vector3(sx, sy, sz))
+		xforms.append(Transform3D(bs, Vector3(rx, ry - rng.randf_range(1.5, 2.8), rz)))
+		customs.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
+
+	# Zone A2: Explicit filler ridge closing the raw dirt gap directly between Xumizuo right pier & WisdomSea
+	var gap_fill := [
+		Vector2(14.5, -14.0), Vector2(18.0, -11.5), Vector2(21.5, -15.5),
+		Vector2(24.5, -12.0), Vector2(17.5, -17.5), Vector2(22.0, -19.2),
+		Vector2(27.5, -15.0), Vector2(31.5, -13.5), Vector2(35.0, -17.5),
+	]
+	for gp: Vector2 in gap_fill:
+		var gy := _sample_hill_height(gp.x, gp.y)
+		var sx := rng.randf_range(1.45, 2.25)
+		var sy := rng.randf_range(0.75, 1.25)
+		var sz := rng.randf_range(1.35, 2.10)
+		var bs := Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf_range(0.0, TAU), rng.randf_range(-0.08, 0.08))).scaled(Vector3(sx, sy, sz))
+		xforms.append(Transform3D(bs, Vector3(gp.x, gy - rng.randf_range(1.6, 2.6), gp.y)))
+		customs.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
+
+	# Zone B: Right ridge shoulder behind WisdomSea replacing the 5 old red dirt walls
+	for i in range(6):
+		var wx := lerpf(39.0, 67.0, float(i) / 5.0) + rng.randf_range(-2.2, 2.2)
+		var wz := lerpf(-23.0, -7.5, float(i) / 5.0) + rng.randf_range(-2.5, 2.5)
 		var wy := _sample_hill_height(wx, wz)
-		_append_box(st_red, Vector3(wx, wy + 1.4, wz), Vector3(9.5, 4.6, 1.4))
+		var sx := rng.randf_range(1.30, 2.35)
+		var sy := rng.randf_range(0.68, 1.25)
+		var sz := rng.randf_range(1.20, 2.10)
+		var bs := Basis.from_euler(Vector3(rng.randf_range(-0.12, 0.12), rng.randf_range(0.0, TAU), rng.randf_range(-0.12, 0.12))).scaled(Vector3(sx, sy, sz))
+		xforms.append(Transform3D(bs, Vector3(wx, wy - rng.randf_range(1.6, 3.0), wz)))
+		customs.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
 
-	_commit_mesh(_wisdom_root, "WisdomSeaBase", st_stone, _mat_stone_warm)
-	_commit_mesh(_wisdom_root, "WisdomSeaBody", st_ochre, _mat_wisdom_body_lit)
-	_commit_mesh(_wisdom_root, "WisdomSeaGoldenRoof", st_gold_roof, _mat_roof_imperial_gold)
-	_commit_mesh(_wisdom_root, "HillsideFlankWalls", st_red, _mat_vermilion)
-	_commit_mesh(_wisdom_root, "HillsideFlankRoofs", st_grey_roof, _mat_roof_grey)
-	_commit_mesh(_wisdom_root, "WisdomSeaNightGlow", st_ws_glow, mat_ws_glow, false)
-	_commit_mesh(_wisdom_root, "HillsideFlankGlow", st_flank_glow, mat_flank_glow, false)
+	# Zone C: Flanking Xumizuo side shoulders grounding the stone wing piers naturally into the rocky ridge
+	for side in [-1.0, 1.0]:
+		for _k in range(5):
+			var cx: float = side * rng.randf_range(26.5, 36.5)
+			var cz := rng.randf_range(-12.0, 8.5)
+			var cy := _sample_hill_height(cx, cz)
+			var sx := rng.randf_range(1.15, 2.10)
+			var sy := rng.randf_range(0.70, 1.28)
+			var sz := rng.randf_range(1.10, 1.95)
+			var bs := Basis.from_euler(Vector3(rng.randf_range(-0.10, 0.10), rng.randf_range(0.0, TAU), rng.randf_range(-0.10, 0.10))).scaled(Vector3(sx, sy, sz))
+			xforms.append(Transform3D(bs, Vector3(cx, cy - rng.randf_range(1.4, 2.6), cz)))
+			customs.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
 
-	_add_tier_light("foxiangge_3", ws_pos + Vector3(0.0, 12.0, 13.5), Color(1.0, 0.80, 0.42), 18.0, 42.0)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = rock_mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+		mm.set_instance_custom_data(i, customs[i])
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "HillsideTaihuCliffs_MM"
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
+	_wisdom_root.add_child(mmi)
 
 
 # ------------------------------------------------------------------------------
-# 7. MultiMeshInstance3D Snow-Covered Pine Forest across Longevity Hill
+# 7. MultiMeshInstance3D Ancient Chinese Flora across Longevity Hill
+#    Replaces single-cone pine with 4 solid low-poly species (1 Draw Call each)
 # ------------------------------------------------------------------------------
 
 func _build_pine_forest() -> void:
-	var pine_mesh := _make_hill_pine_mesh()
-	var transforms: Array[Transform3D] = []
-	var customs: Array[Color] = []
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 20260119
 
-	# Natural clustered groves (dense winter forest belts) plus sparse fill between them.
+	var mat_flora := _make_snow_mat(
+		Color(0.92, 0.94, 0.94), 0.90, 0.68, 0.56, 0.24, 0.34, 0.06,
+		null, null, null, Vector2(1.0, 1.0), 0.0, 0.22, 0.40
+	)
+	if mat_flora is ShaderMaterial:
+		var fm := mat_flora as ShaderMaterial
+		fm.set_shader_parameter("vertex_color_strength", 1.0)
+		fm.set_shader_parameter("noise_strength", 0.36)
+		fm.set_shader_parameter("micro_bump_strength", 0.16)
+		fm.set_shader_parameter("instance_tint_strength", 0.34)
+		fm.set_shader_parameter("instance_snow_strength", 0.14)
+
+	var mat_decid := _make_snow_mat(
+		Color(0.92, 0.90, 0.88), 0.92, 0.42, 0.68, 0.22, 0.38, 0.04,
+		null, null, null, Vector2(1.0, 1.0), 0.0, 0.24, 0.35
+	)
+	if mat_decid is ShaderMaterial:
+		var dm := mat_decid as ShaderMaterial
+		dm.set_shader_parameter("vertex_color_strength", 1.0)
+		dm.set_shader_parameter("instance_tint_strength", 0.28)
+		dm.set_shader_parameter("instance_snow_strength", 0.10)
+
+	# Build grove cluster centers for natural Chinese hill forest patches
 	var grove_centers: Array[Vector2] = []
-	for i in range(46):
-		for tries in range(30):
+	for _i in range(44):
+		for _tries in range(30):
 			var gx := rng.randf_range(-170.0, 170.0)
 			var gz := rng.randf_range(-104.0, 48.0)
 			var gell := (gx / 176.0) * (gx / 176.0) + ((gz + 22.0) / 88.0) * ((gz + 22.0) / 88.0)
@@ -1033,63 +1494,130 @@ func _build_pine_forest() -> void:
 				grove_centers.append(Vector2(gx, gz))
 				break
 
-	var target_count := 1200
+	var pine_xf: Array[Transform3D] = []
+	var pine_cu: Array[Color] = []
+	var cypress_xf: Array[Transform3D] = []
+	var cypress_cu: Array[Color] = []
+	var decid_xf: Array[Transform3D] = []
+	var decid_cu: Array[Color] = []
+	var shrub_xf: Array[Transform3D] = []
+	var shrub_cu: Array[Color] = []
+
 	var attempts := 0
-	while transforms.size() < target_count and attempts < 24000:
+	var total_target := 980
+	while (pine_xf.size() + cypress_xf.size() + decid_xf.size()) < total_target and attempts < 24000:
 		attempts += 1
 		var px: float
 		var pz: float
-		if rng.randf() < 0.68 and grove_centers.size() > 0:
-			var gc: Vector2 = grove_centers[rng.randi_range(0, grove_centers.size() - 1)]
+		if rng.randf() < 0.72 and not grove_centers.is_empty():
+			var gc := grove_centers[rng.randi_range(0, grove_centers.size() - 1)]
 			var ang := rng.randf_range(0.0, TAU)
 			var rad := rng.randf_range(0.0, 1.0)
-			rad = rad * rad * 16.0 + 2.0
+			rad = rad * rad * 18.0 + 2.0
 			px = gc.x + cos(ang) * rad
-			pz = gc.y + sin(ang) * rad * 0.8
+			pz = gc.y + sin(ang) * rad * 0.80
 		else:
-			px = rng.randf_range(-175.0, 175.0)
-			pz = rng.randf_range(-108.0, 54.0)
+			px = rng.randf_range(-174.0, 174.0)
+			pz = rng.randf_range(-106.0, 52.0)
 
-		# Stay inside elliptical hill canopy footprint
 		var ell := (px / 176.0) * (px / 176.0) + ((pz + 22.0) / 88.0) * ((pz + 22.0) / 88.0)
-		if ell > 1.0:
+		if ell > 1.0 or _is_inside_building_exclusion(px, pz):
 			continue
-
-		# Exclude architecture footprints so zero pines clip through walls or roofs
-		if _is_inside_building_exclusion(px, pz):
-			continue
-
 		var py := _sample_hill_height(px, pz)
 		if py < 1.8:
 			continue
 
-		# Slightly larger mature gnarled pines framing the central hillside flanks & behind waterfront
 		var dist_center := Vector2(px, pz).length()
-		var base_scale := lerpf(1.42, 0.92, clampf(dist_center / 160.0, 0.0, 1.0))
-		var sx := base_scale * rng.randf_range(0.70, 1.42)
-		var sy := base_scale * rng.randf_range(0.82, 1.55)
-		var sz := sx * rng.randf_range(0.88, 1.12)
-		var rot_y := rng.randf_range(0.0, TAU)
-		var tilt_x := rng.randf_range(-0.08, 0.08)
-		var tilt_z := rng.randf_range(-0.08, 0.08)
+		var base_scale := lerpf(1.38, 0.94, clampf(dist_center / 160.0, 0.0, 1.0))
+		var sx := base_scale * rng.randf_range(0.76, 1.34)
+		var sy := base_scale * rng.randf_range(0.78, 1.36)
+		var sz := sx * rng.randf_range(0.84, 1.18)
+		var basis := Basis.from_euler(Vector3(rng.randf_range(-0.07, 0.07), rng.randf_range(0.0, TAU), rng.randf_range(-0.07, 0.07))).scaled(Vector3(sx, sy, sz))
+		var xf := Transform3D(basis, Vector3(px, py - 0.35, pz))
+		var cu := Color(rng.randf(), rng.randf(), rng.randf(), rng.randf())
 
-		var basis := Basis.from_euler(Vector3(tilt_x, rot_y, tilt_z)).scaled(Vector3(sx, sy, sz))
-		transforms.append(Transform3D(basis, Vector3(px, py - 0.85, pz)))
-		customs.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
+		var pick := rng.randf()
+		if pick < 0.50:
+			pine_xf.append(xf)
+			pine_cu.append(cu)
+		elif pick < 0.82:
+			cypress_xf.append(xf)
+			cypress_cu.append(cu)
+		else:
+			decid_xf.append(xf)
+			decid_cu.append(cu)
 
+	# Seam-hiding shrub clusters concentrated behind waterfront gallery, Paiyun flanks, Xumizuo skirt & WisdomSea dirt bank
+	var seam_attempts := 0
+	while shrub_xf.size() < 275 and seam_attempts < 10500:
+		seam_attempts += 1
+		var sx_p: float
+		var sz_p: float
+		var mode := rng.randf()
+		if mode < 0.36:
+			# Behind waterfront gallery roof edge
+			sx_p = rng.randf_range(-114.0, 114.0)
+			sz_p = rng.randf_range(44.0, 56.5)
+		elif mode < 0.64:
+			# Flanking Xumizuo stone platform & Paiyun Hall sides
+			var side := -1.0 if rng.randf() < 0.5 else 1.0
+			sx_p = side * rng.randf_range(26.0, 58.0)
+			sz_p = rng.randf_range(-18.0, 48.0)
+		elif mode < 0.80:
+			# Below WisdomSea / Xumizuo right shoulder rockery seam
+			sx_p = rng.randf_range(13.0, 40.0)
+			sz_p = rng.randf_range(-20.0, -7.0)
+		else:
+			# Broad hillside shrub underlayer
+			sx_p = rng.randf_range(-158.0, 158.0)
+			sz_p = rng.randf_range(-88.0, 42.0)
+
+		if _is_inside_building_exclusion(sx_p, sz_p):
+			continue
+		var py_s := _sample_hill_height(sx_p, sz_p)
+		if py_s < 1.6:
+			continue
+		var b_sc := rng.randf_range(0.85, 1.48)
+		var bs := Basis.from_euler(Vector3(rng.randf_range(-0.08, 0.08), rng.randf_range(0.0, TAU), rng.randf_range(-0.08, 0.08))).scaled(
+			Vector3(b_sc * rng.randf_range(0.90, 1.35), b_sc * rng.randf_range(0.75, 1.32), b_sc * rng.randf_range(0.85, 1.25))
+		)
+		shrub_xf.append(Transform3D(bs, Vector3(sx_p, py_s - 0.35, sz_p)))
+		shrub_cu.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
+
+	_spawn_flora_multimesh("HillsideAncientPines_MM", FLORA_PINE_PATH, pine_xf, pine_cu, mat_flora)
+	_spawn_flora_multimesh("HillsideAncientCypress_MM", FLORA_CYPRESS_PATH, cypress_xf, cypress_cu, mat_flora)
+	_spawn_flora_multimesh("HillsideWinterDeciduous_MM", FLORA_DECID_PATH, decid_xf, decid_cu, mat_decid)
+	_spawn_flora_multimesh("HillsideShrubClusters_MM", FLORA_SHRUB_PATH, shrub_xf, shrub_cu, mat_flora)
+
+
+func _spawn_flora_multimesh(
+	node_name: String,
+	glb_path: String,
+	xforms: Array[Transform3D],
+	customs: Array[Color],
+	mat: Material
+) -> void:
+	if xforms.is_empty():
+		return
+	var mesh := _extract_mesh_disk_first(glb_path)
+	if mesh == null:
+		push_warning("Flora GLB missing: %s" % glb_path)
+		return
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_custom_data = true
-	mm.mesh = pine_mesh
-	mm.instance_count = transforms.size()
-	for i in range(transforms.size()):
-		mm.set_instance_transform(i, transforms[i])
+	mm.mesh = mesh
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
 		mm.set_instance_custom_data(i, customs[i])
 
 	var mmi := MultiMeshInstance3D.new()
-	mmi.name = "HillsideSnowPines"
+	mmi.name = node_name
 	mmi.multimesh = mm
-	mmi.material_override = _mat_pine
+	mmi.material_override = mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	_pine_root.add_child(mmi)
 
 
@@ -1103,8 +1631,8 @@ func _is_inside_building_exclusion(x: float, z: float) -> bool:
 	# Monumental Xumizuo stone platform, diagonal stairs, & Foxiangge base
 	if absf(x) < 30.5 and z > -18.5 and z < 20.5:
 		return true
-	# Rear Wisdom Sea hall
-	if x > 10.5 and x < 42.5 and z > -45.0 and z < -23.5:
+	# Rear Wisdom Sea hall & unobstructed front stairway vista
+	if x > 10.5 and x < 42.5 and z > -45.0 and z < -17.5:
 		return true
 	# Flanking hillside pavilions
 	if (Vector2(x - 44.0, z - 10.0).length() < 9.5) or (Vector2(x - 62.0, z - 18.0).length() < 8.5):
@@ -1112,60 +1640,6 @@ func _is_inside_building_exclusion(x: float, z: float) -> bool:
 	if (Vector2(x + 44.0, z - 14.0).length() < 9.0) or (Vector2(x + 28.0, z - 20.0).length() < 8.0):
 		return true
 	return false
-
-
-func _make_hill_pine_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 20260213
-	# 6 flared, ragged branch tiers: wide lower skirts, narrower upper crowns.
-	# Shallow flare keeps side normals near-horizontal so snow only catches the upper faces.
-	var tiers: Array = [
-		[1.35, 3.15, 1.05, 1.95],
-		[2.55, 2.85, 0.88, 1.90],
-		[3.70, 2.45, 0.72, 1.85],
-		[4.80, 1.98, 0.56, 1.78],
-		[5.85, 1.48, 0.40, 1.68],
-		[6.85, 0.98, 0.24, 1.52],
-	]
-	for t_info in tiers:
-		var yb: float = t_info[0]
-		var rb: float = t_info[1]
-		var rt: float = t_info[2]
-		var h: float = t_info[3]
-		var segs := 10
-		var rot_o := rng.randf_range(0.0, TAU)
-		for s in range(segs):
-			var a0 := float(s) / float(segs) * TAU + rot_o
-			var a1 := float(s + 1) / float(segs) * TAU + rot_o
-			# Alternating long/short branch fans + ragged rim height for a natural needle silhouette
-			var jag0 := 0.80 + 0.34 * absf(sin(a0 * 2.5 + yb * 1.7))
-			var jag1 := 0.80 + 0.34 * absf(sin(a1 * 2.5 + yb * 1.7))
-			var droop0 := -0.22 + 0.42 * rng.randf()
-			var droop1 := -0.22 + 0.42 * rng.randf()
-			var b0 := Vector3(cos(a0) * rb * jag0, yb + droop0, sin(a0) * rb * jag0)
-			var b1 := Vector3(cos(a1) * rb * jag1, yb + droop1, sin(a1) * rb * jag1)
-			var t0 := Vector3(cos(a0) * rt, yb + h, sin(a0) * rt)
-			var t1 := Vector3(cos(a1) * rt, yb + h, sin(a1) * rt)
-			_add_quad(st, b1, b0, t0, t1)
-	# Trunk visible between the lower skirts
-	_append_oct_prism(st, Vector3(0.0, 1.9, 0.0), 0.40, 0.20, 3.8)
-	# Crown spire
-	var apex := Vector3(0.0, 9.25, 0.0)
-	for s in range(6):
-		var a0 := float(s) / 6.0 * TAU
-		var a1 := float(s + 1) / 6.0 * TAU
-		var b0 := Vector3(cos(a0) * 0.30, 8.20, sin(a0) * 0.30)
-		var b1 := Vector3(cos(a1) * 0.30, 8.20, sin(a1) * 0.30)
-		st.set_uv(Vector2(0.0, 0.0))
-		st.add_vertex(b1)
-		st.set_uv(Vector2(1.0, 0.0))
-		st.add_vertex(b0)
-		st.set_uv(Vector2(0.5, 1.0))
-		st.add_vertex(apex)
-	st.generate_normals()
-	return st.commit()
 
 
 # ------------------------------------------------------------------------------
@@ -1234,6 +1708,29 @@ func _add_quad_world_uv(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, 
 	st.add_vertex(p2)
 	st.set_uv(u1)
 	st.add_vertex(p1)
+
+
+func _append_box_world_uv(st: SurfaceTool, center: Vector3, size: Vector3, uv_scale: float) -> void:
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	var hz := size.z * 0.5
+	var c := center
+	var add_face := func(p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, u0: Vector2, u1: Vector2, u2: Vector2, u3: Vector2) -> void:
+		st.set_uv(u0); st.add_vertex(p0)
+		st.set_uv(u3); st.add_vertex(p3)
+		st.set_uv(u2); st.add_vertex(p2)
+		st.set_uv(u0); st.add_vertex(p0)
+		st.set_uv(u2); st.add_vertex(p2)
+		st.set_uv(u1); st.add_vertex(p1)
+	var wx := size.x * uv_scale
+	var wy := size.y * uv_scale
+	var wz := size.z * uv_scale
+	add_face.call(c + Vector3(-hx, -hy, hz), c + Vector3(hx, -hy, hz), c + Vector3(hx, hy, hz), c + Vector3(-hx, hy, hz), Vector2(0, 0), Vector2(wx, 0), Vector2(wx, wy), Vector2(0, wy))
+	add_face.call(c + Vector3(hx, -hy, -hz), c + Vector3(-hx, -hy, -hz), c + Vector3(-hx, hy, -hz), c + Vector3(hx, hy, -hz), Vector2(0, 0), Vector2(wx, 0), Vector2(wx, wy), Vector2(0, wy))
+	add_face.call(c + Vector3(hx, -hy, hz), c + Vector3(hx, -hy, -hz), c + Vector3(hx, hy, -hz), c + Vector3(hx, hy, hz), Vector2(0, 0), Vector2(wz, 0), Vector2(wz, wy), Vector2(0, wy))
+	add_face.call(c + Vector3(-hx, -hy, -hz), c + Vector3(-hx, -hy, hz), c + Vector3(-hx, hy, hz), c + Vector3(-hx, hy, -hz), Vector2(0, 0), Vector2(wz, 0), Vector2(wz, wy), Vector2(0, wy))
+	add_face.call(c + Vector3(-hx, hy, hz), c + Vector3(hx, hy, hz), c + Vector3(hx, hy, -hz), c + Vector3(-hx, hy, -hz), Vector2(0, 0), Vector2(wx, 0), Vector2(wx, wz), Vector2(0, wz))
+	add_face.call(c + Vector3(-hx, -hy, -hz), c + Vector3(hx, -hy, -hz), c + Vector3(hx, -hy, hz), c + Vector3(-hx, -hy, hz), Vector2(0, 0), Vector2(wx, 0), Vector2(wx, wz), Vector2(0, wz))
 
 
 func _append_box(st: SurfaceTool, center: Vector3, size: Vector3) -> void:

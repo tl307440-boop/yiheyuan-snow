@@ -34,6 +34,12 @@ var _snowman_prompt_text: String = ""
 var _skate_prompt_active: bool = false
 var _skate_prompt_text: String = ""
 var _bench_prompt_tween: Tween
+var _corner_toast_panel: PanelContainer
+var _corner_toast_label: Label
+var _corner_toast_tween: Tween
+var _tour_bar: HBoxContainer
+var _tour_dots: Array[Panel] = []
+var _tour_lit_count: int = 0
 var _hud_visible: bool = true
 var _hud_tween: Tween
 var _walk_prompt_dismissed: bool = false
@@ -46,6 +52,8 @@ func _ready() -> void:
 	add_to_group("minimal_hud")
 	_apply_frosted_aesthetic()
 	_build_bench_prompt_capsule()
+	_build_corner_toast()
+	_build_tour_lantern_bar()
 	if _shutter_flash != null:
 		_shutter_flash.color = Color(1.0, 1.0, 1.0, 0.0)
 		_shutter_flash.visible = false
@@ -121,6 +129,62 @@ func bind_skate(skate: Node) -> void:
 		return
 	if skate.has_signal("skate_prompt_changed") and not skate.is_connected("skate_prompt_changed", set_skate_prompt):
 		skate.connect("skate_prompt_changed", set_skate_prompt)
+	if skate.has_signal("ribbon_toast_requested") and not skate.is_connected("ribbon_toast_requested", show_corner_toast):
+		skate.connect("ribbon_toast_requested", show_corner_toast)
+
+
+func show_corner_toast(text: String, accent: Color = Color(0.92, 0.96, 1.0), duration: float = 1.0) -> void:
+	if _corner_toast_panel == null or _corner_toast_label == null:
+		return
+	if _corner_toast_tween != null and _corner_toast_tween.is_valid():
+		_corner_toast_tween.kill()
+	_corner_toast_label.text = text
+	_corner_toast_label.add_theme_color_override("font_color", accent)
+	_corner_toast_panel.visible = true
+	_corner_toast_panel.modulate.a = 0.0
+	_corner_toast_tween = create_tween()
+	_corner_toast_tween.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+	_corner_toast_tween.tween_property(_corner_toast_panel, "modulate:a", 1.0, 0.14)
+	_corner_toast_tween.tween_interval(maxf(0.4, duration))
+	_corner_toast_tween.tween_property(_corner_toast_panel, "modulate:a", 0.0, 0.34)
+	_corner_toast_tween.tween_callback(func() -> void:
+		if _corner_toast_panel != null:
+			_corner_toast_panel.visible = false
+	)
+
+
+func get_corner_toast_text() -> String:
+	return _corner_toast_label.text if _corner_toast_label != null else ""
+
+
+func bind_tour_lighting(tour: Node) -> void:
+	if tour == null:
+		return
+	if tour.has_signal("tour_progress_changed") and not tour.is_connected("tour_progress_changed", set_tour_progress):
+		tour.connect("tour_progress_changed", set_tour_progress)
+
+
+func set_tour_progress(lit_mask: Array, lit_count: int) -> void:
+	_tour_lit_count = lit_count
+	for i in range(_tour_dots.size()):
+		var dot := _tour_dots[i]
+		var is_lit := i < lit_mask.size() and bool(lit_mask[i])
+		var st := StyleBoxFlat.new()
+		st.set_corner_radius_all(6)
+		st.set_border_width_all(1)
+		if is_lit:
+			st.bg_color = Color(1.0, 0.78, 0.34, 0.96)
+			st.border_color = Color(1.0, 0.94, 0.72, 0.95)
+			st.shadow_color = Color(1.0, 0.70, 0.25, 0.55)
+			st.shadow_size = 5
+		else:
+			st.bg_color = Color(0.28, 0.34, 0.44, 0.45)
+			st.border_color = Color(0.85, 0.90, 0.98, 0.32)
+		dot.add_theme_stylebox_override("panel", st)
+
+
+func get_tour_lit_ui_count() -> int:
+	return _tour_lit_count
 
 
 func set_skate_prompt(prompt_visible: bool, text: String = "") -> void:
@@ -296,6 +360,60 @@ func _build_bench_prompt_capsule() -> void:
 	_bench_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_bench_prompt_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_bench_prompt_capsule.add_child(_bench_prompt_label)
+
+
+func _build_corner_toast() -> void:
+	if _hud_root == null:
+		return
+	_corner_toast_panel = PanelContainer.new()
+	_corner_toast_panel.name = "RibbonCornerToast"
+	_corner_toast_panel.layout_mode = 1
+	_corner_toast_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_corner_toast_panel.offset_left = -20.0
+	_corner_toast_panel.offset_right = -20.0
+	_corner_toast_panel.offset_top = 18.0
+	_corner_toast_panel.offset_bottom = 18.0
+	_corner_toast_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_corner_toast_panel.grow_vertical = Control.GROW_DIRECTION_END
+	_corner_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_corner_toast_panel.add_theme_stylebox_override("panel", _make_frosted_style(14, 6, 0.58, 12))
+	_corner_toast_panel.modulate.a = 0.0
+	_corner_toast_panel.visible = false
+	_hud_root.add_child(_corner_toast_panel)
+
+	_corner_toast_label = Label.new()
+	_corner_toast_label.name = "RibbonCornerToastLabel"
+	_corner_toast_label.add_theme_font_override("font", _sys_font)
+	_corner_toast_label.add_theme_font_size_override("font_size", 12)
+	_corner_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_corner_toast_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_corner_toast_panel.add_child(_corner_toast_label)
+
+
+func _build_tour_lantern_bar() -> void:
+	if _hud_root == null:
+		return
+	var wrap := PanelContainer.new()
+	wrap.name = "TourLanternBar"
+	wrap.layout_mode = 1
+	wrap.position = Vector2(20.0, 56.0)
+	wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	wrap.add_theme_stylebox_override("panel", _make_frosted_style(10, 5, 0.46, 10))
+	_hud_root.add_child(wrap)
+
+	_tour_bar = HBoxContainer.new()
+	_tour_bar.add_theme_constant_override("separation", 7)
+	wrap.add_child(_tour_bar)
+
+	_tour_dots.clear()
+	for i in range(5):
+		var dot := Panel.new()
+		dot.name = "LanternDot_%d" % i
+		dot.custom_minimum_size = Vector2(10.0, 10.0)
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_tour_bar.add_child(dot)
+		_tour_dots.append(dot)
+	set_tour_progress([false, false, false, false, false], 0)
 
 
 func _make_frosted_style(pad_x: int, pad_y: int, bg_alpha: float = 0.54, radius: int = 7) -> StyleBoxFlat:

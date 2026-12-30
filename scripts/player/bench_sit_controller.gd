@@ -12,7 +12,7 @@ signal bench_prompt_changed(visible: bool, prompt_text: String)
 signal sit_state_changed(seated: bool, spot: Dictionary)
 
 const PROMPT_SIT := "[E] 坐下赏雪 · 聆听《发如雪》"
-const PROMPT_SEATED := "静坐观雪中  ·  [E / WASD] 起身"
+const PROMPT_SEATED := "静坐观雪中  ·  [F] 放飞孔明灯  ·  [E / WASD] 起身"
 const CYCLE_START_HOURS := 16.4167 # 16:25 暮雪
 const CYCLE_END_HOURS := 19.6833   # 19:41 雪夜亮灯
 
@@ -306,11 +306,19 @@ func _start_sit_down(spot: Dictionary, instant: bool) -> void:
 	if _music_player != null:
 		_music_player.play_music()
 
-	# Begin smooth 5-minute (~299s) dusk-to-night cycle (16:25 -> 17:45 -> 19:41)
-	_cycle_elapsed = 0.0
-	_auto_cycle_active = true
+	# Continue smooth dusk-to-night cycle only when earlier than 19:41; never rewind night to 16:25
 	if _atmosphere != null:
-		_atmosphere.set_time_hours(CYCLE_START_HOURS, instant)
+		var cur_h := _atmosphere.current_time_hours
+		if cur_h >= CYCLE_END_HOURS - 0.05:
+			_cycle_elapsed = dusk_to_night_cycle_sec
+			_auto_cycle_active = false
+		else:
+			var prog := clampf((cur_h - CYCLE_START_HOURS) / maxf(0.01, CYCLE_END_HOURS - CYCLE_START_HOURS), 0.0, 1.0)
+			_cycle_elapsed = prog * dusk_to_night_cycle_sec
+			_auto_cycle_active = true
+	else:
+		_cycle_elapsed = 0.0
+		_auto_cycle_active = true
 
 	_set_prompt(true, PROMPT_SEATED)
 	_walker.set_seat(_active_spot, 0.0 if instant else sit_glide_duration)

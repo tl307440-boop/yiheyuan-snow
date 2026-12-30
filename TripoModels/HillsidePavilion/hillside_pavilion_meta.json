@@ -1,0 +1,31 @@
+{
+  "asset": "HillsidePavilion",
+  "raw_tris": 9356,
+  "eave1": {
+    "y": 5.915,
+    "half_x": 4.382,
+    "half_y": 3.906
+  },
+  "eave2": {
+    "y": 7.504,
+    "half_x": 3.246,
+    "half_y": 2.731
+  },
+  "final_tris": 9368,
+  "span_xyz_blender": [
+    9.96,
+    10.6,
+    12.795
+  ],
+  "z_range_blender": [
+    -1.5,
+    11.295
+  ],
+  "textures": [
+    "HillsidePavilion_metallic-HillsidePavilion_roughness:1024x1024",
+    "tripo_image_01a2c551-df3f-73fb-923f-363de33335e8_0_0:1024x1024",
+    "tripo_image_01a2c551-df3f-73fb-923f-363de33335e8_0_3:1024x1024"
+  ],
+  "bytes": 2452664,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\HillsidePavilion.glb"
+}

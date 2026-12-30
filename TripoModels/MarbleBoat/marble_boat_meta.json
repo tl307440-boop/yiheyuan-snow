@@ -1,27 +1,50 @@
 {
   "asset": "MarbleBoat",
+  "version": "v2_highpoly_redecimated",
+  "replace_railings": false,
   "raw_tris": 1814826,
-  "yaw_applied_deg": 90.0,
-  "final_tris": 19000,
+  "final_tris": 32209,
+  "hull_tris": 32185,
+  "glass_tris": 24,
   "span_xyz_blender": [
-    8.616,
-    18.673,
-    10.981
+    8.651,
+    18.641,
+    12.211
   ],
   "span_xyz_godot": [
-    8.616,
-    10.981,
-    18.673
+    8.651,
+    12.211,
+    18.641
   ],
   "z_range_blender": [
-    -0.39,
-    10.591
+    -1.7,
+    10.511
+  ],
+  "deck_y_local": 1.91,
+  "starboard_entry_local": [
+    3.893,
+    1.91,
+    0.0
+  ],
+  "floor1_light_local": [
+    0.0,
+    2.865,
+    0.25
+  ],
+  "floor2_light_local": [
+    0.0,
+    5.67,
+    0.35
   ],
   "textures": [
     "MarbleBoat_basecolor:2048x2048",
-    "MarbleBoat_normal:2048x2048",
-    "MarbleBoat_rm:2048x2048"
+    "MarbleBoat_rm:2048x2048",
+    "MarbleBoat_normal:2048x2048"
   ],
-  "bytes": 4633244,
+  "cleanup": {
+    "removed_floater_faces": 0,
+    "filled_holes": 0
+  },
+  "bytes": 12906036,
   "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\MarbleBoat.glb"
 }

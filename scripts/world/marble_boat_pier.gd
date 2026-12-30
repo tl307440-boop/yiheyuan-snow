@@ -11,6 +11,7 @@ const GLB_MARBLE_BOAT := "res://TripoModels/MarbleBoat/MarbleBoat.glb"
 const GLB_MARBLE_BOAT_META := "res://TripoModels/MarbleBoat/marble_boat_meta.json"
 const GLB_MARBLE_BOAT_FALLBACK := "res://assets/models/landmarks/marble_boat.glb"
 const SCENE_BALUSTRADE := "res://scenes/modular/balustrade_segment.tscn"
+const SCENE_LAMP_STAND := "res://scenes/props/landmark_lamp_stand.tscn"
 const SHADER_SNOW := "res://assets/shaders/snow_accumulate.gdshader"
 
 const SNOW_DIFF_PATH := "res://assets/textures/pbr/snow/snow_diff.jpg"
@@ -32,8 +33,10 @@ const BOAT_YAW := -1.326 # -76 deg: bow points ENE toward Kunming Lake & Longevi
 
 var _gen_root: Node3D = null
 var _boat_window_mats: Array[StandardMaterial3D] = []
+var _boat_glass_mats: Array[StandardMaterial3D] = []
 var _boat_snow_mats: Array[ShaderMaterial] = []
-var _pier_lantern_mats: Array[StandardMaterial3D] = []
+var _pier_lamp_stands: Array[Node] = []
+var _pier_lamp_lights: Array[OmniLight3D] = []
 var _night_lights: Array[Dictionary] = [] # { light: OmniLight3D, max_energy: float }
 var _current_night_level: float = 0.0
 
@@ -52,8 +55,10 @@ func rebuild() -> void:
 	add_child(_gen_root)
 
 	_boat_window_mats.clear()
+	_boat_glass_mats.clear()
 	_boat_snow_mats.clear()
-	_pier_lantern_mats.clear()
+	_pier_lamp_stands.clear()
+	_pier_lamp_lights.clear()
 	_night_lights.clear()
 
 	_build_quay_deck_and_embankment()
@@ -72,14 +77,21 @@ func set_night_lighting(level: float) -> void:
 			wm.emission_energy_multiplier = lerpf(0.0, 2.8, t)
 			wm.albedo_color = Color(0.24, 0.18, 0.14).lerp(Color(1.0, 0.84, 0.52), t)
 
-	for sm in _boat_snow_mats:
-		if sm != null:
-			sm.set_shader_parameter("emission_strength", 0.18 * t)
+	# Authentic "外冷内暖": exterior marble hull stays cold moonlit (zero plaster emission!),
+	# only recessed interior cabin glass glows softly warm amber at night.
+	for gm in _boat_glass_mats:
+		if gm != null:
+			gm.emission_enabled = t > 0.01
+			gm.emission_energy_multiplier = lerpf(0.0, 2.2, t)
+			gm.albedo_color = Color(0.04, 0.06, 0.09).lerp(Color(0.92, 0.70, 0.36), t * 0.72)
 
-	for lm in _pier_lantern_mats:
-		if lm != null:
-			lm.emission_enabled = t > 0.005
-			lm.emission_energy_multiplier = lerpf(0.15, 3.8, t)
+	for stand in _pier_lamp_stands:
+		if stand != null and is_instance_valid(stand) and stand.has_method("set_lit"):
+			stand.call("set_lit", t > 0.25, 0.0)
+	for pl in _pier_lamp_lights:
+		if pl != null and is_instance_valid(pl):
+			pl.visible = t > 0.05
+			pl.light_energy = 1.25 * t
 
 	for entry in _night_lights:
 		var light: OmniLight3D = entry["light"]
@@ -290,11 +302,12 @@ func _build_pier_balustrades_and_lanterns() -> void:
 	_gen_root.add_child(bal_holder)
 
 	# Perimeter runs: leave x = -3.72, z in [-56.0, -66.0] open for LakesidePromenade terrace passage!
-	# North rail splits at x = -18.0..-14.0 for mooring steps toward the boat
+	# North rail opens at x = -18.0..-14.0 (ice stairs) and x = -23.8..-20.6 (boat boarding doorway!)
 	var runs := [
 		[Vector2(-3.72, -67.72), Vector2(-3.72, -71.72), 2, false, true, "EastNorthStub"],
 		[Vector2(-3.72, -71.72), Vector2(-14.00, -71.72), 4, false, true, "NorthRailEast"],
-		[Vector2(-18.00, -71.72), Vector2(-31.72, -71.72), 5, true, true, "NorthRailWest"],
+		[Vector2(-18.00, -71.72), Vector2(-20.60, -71.72), 1, true, true, "NorthRailMid"],
+		[Vector2(-23.80, -71.72), Vector2(-31.72, -71.72), 3, true, true, "NorthRailWest"],
 		[Vector2(-31.72, -71.72), Vector2(-31.72, -54.28), 7, false, true, "WestEndRail"],
 		[Vector2(-31.72, -54.28), Vector2(-3.72, -54.28), 11, false, true, "SouthRail"],
 		[Vector2(-3.72, -54.28), Vector2(-3.72, -56.00), 1, false, true, "EastSouthStub"],
@@ -302,74 +315,31 @@ func _build_pier_balustrades_and_lanterns() -> void:
 	for r in runs:
 		_place_balustrade_run(bal_holder, bal_scene, r[0], r[1], r[2], r[3], r[4], r[5])
 
-	# Two classic palace stone-post lanterns framing the north pier edge
-	var lantern_wood_mat := StandardMaterial3D.new()
-	lantern_wood_mat.albedo_color = Color(0.22, 0.11, 0.09)
-	lantern_wood_mat.roughness = 0.65
+	# Replace plain brown cylindrical pole lamps with authentic carved white-marble LandmarkLampStand!
+	var stand_packed: PackedScene = load(SCENE_LAMP_STAND) as PackedScene if ResourceLoader.exists(SCENE_LAMP_STAND) else null
+	if stand_packed != null:
+		var stand_defs := [
+			["PierLampStand_East", Vector3(-9.2, 0.0, -70.95)],
+			["PierLampStand_West", Vector3(-29.2, 0.0, -70.85)],
+		]
+		for sd in stand_defs:
+			var stand := stand_packed.instantiate() as Node3D
+			stand.name = String(sd[0])
+			stand.position = sd[1] as Vector3
+			stand.scale = Vector3.ONE * 1.05
+			_gen_root.add_child(stand)
+			_pier_lamp_stands.append(stand)
+			var wl := stand.get_node_or_null("LandmarkWarmLight") as OmniLight3D
+			if wl != null:
+				# Tight localized range so PierLampStand_West never bleaches the Marble Boat bow!
+				wl.omni_range = 6.5
+				wl.omni_attenuation = 1.75
+				wl.light_energy = 0.0
+				wl.visible = false
+				_pier_lamp_lights.append(wl)
 
-	var lantern_glow_mat := StandardMaterial3D.new()
-	lantern_glow_mat.albedo_color = Color(1.0, 0.85, 0.56)
-	lantern_glow_mat.roughness = 0.45
-	lantern_glow_mat.emission = Color(1.0, 0.72, 0.30)
-	lantern_glow_mat.emission_enabled = false
-	lantern_glow_mat.emission_energy_multiplier = 0.0
-	_pier_lantern_mats.append(lantern_glow_mat)
-
-	for lx in [-9.0, -29.0]:
-		var lpos := Vector3(lx, 0.0, -71.1)
-		var post := MeshInstance3D.new()
-		post.name = "PierLanternPost"
-		var pm := CylinderMesh.new()
-		pm.top_radius = 0.09
-		pm.bottom_radius = 0.13
-		pm.height = 2.65
-		pm.radial_segments = 8
-		post.mesh = pm
-		post.material_override = lantern_wood_mat
-		post.position = lpos + Vector3(0.0, 1.325, 0.0)
-		_gen_root.add_child(post)
-
-		var head := MeshInstance3D.new()
-		head.name = "PierLanternHead"
-		var hm := CylinderMesh.new()
-		hm.top_radius = 0.24
-		hm.bottom_radius = 0.18
-		hm.height = 0.46
-		hm.radial_segments = 6
-		head.mesh = hm
-		head.material_override = lantern_glow_mat
-		head.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		head.position = lpos + Vector3(0.0, 2.72, 0.0)
-		_gen_root.add_child(head)
-
-		var cap := MeshInstance3D.new()
-		cap.name = "PierLanternCap"
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.03
-		cm.bottom_radius = 0.34
-		cm.height = 0.24
-		cm.radial_segments = 6
-		cap.mesh = cm
-		cap.material_override = lantern_wood_mat
-		cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		cap.position = lpos + Vector3(0.0, 3.04, 0.0)
-		_gen_root.add_child(cap)
-
-		var light := OmniLight3D.new()
-		light.name = "PierLanternLight"
-		light.position = lpos + Vector3(0.0, 2.62, 0.0)
-		light.light_color = Color(1.0, 0.74, 0.36)
-		light.light_energy = 0.0
-		light.omni_range = 14.0
-		light.omni_attenuation = 1.15
-		light.omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID
-		light.shadow_bias = 0.05
-		light.shadow_normal_bias = 1.6
-		light.shadow_blur = 2.0
-		light.shadow_enabled = false
-		light.visible = false
-		_gen_root.add_child(light)
-		_night_lights.append({"light": light, "max_energy": 2.4})
+	# Walkable carved Hanbaiyu marble boarding steps linking pier doorway (x=-22.2) to Qingyanfang deck
+	_build_boat_boarding_steps()
 
 
 func _place_balustrade_run(
@@ -415,6 +385,99 @@ func _place_balustrade_run(
 		run_node.add_child(seg)
 
 
+func _load_boat_meta() -> Dictionary:
+	var abs_meta := ProjectSettings.globalize_path(GLB_MARBLE_BOAT_META)
+	if FileAccess.file_exists(abs_meta):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(abs_meta))
+		if parsed is Dictionary:
+			return parsed as Dictionary
+	return {}
+
+
+func _build_boat_boarding_steps() -> void:
+	var meta := _load_boat_meta()
+	var deck_y_local := float(meta.get("deck_y_local", 1.70))
+	var target_y := clampf(LAKE_ICE_Y + deck_y_local, 0.15, 0.70)
+	var step_cx := -22.2
+	var step_w := 2.80
+	var z_start := -71.85
+	var z_end := -74.65
+	var total_d := absf(z_end - z_start)
+	var base_y := LAKE_ICE_Y - 0.16
+
+	var marble_mat := _make_snow_pbr_material(Color(0.86, 0.89, 0.94), 0.86, 0.82, 0.54, 0.26, 0.30, 0.16, true)
+
+	var root_steps := Node3D.new()
+	root_steps.name = "PierBoatBoardingSteps"
+	_gen_root.add_child(root_steps)
+
+	# 4 stepped carved Hanbaiyu marble treads + grounded stone plinth dropping into lake ice
+	var n_steps := 4
+	var tread_d := total_d / float(n_steps)
+	for i in range(n_steps):
+		var t_top := lerpf(0.06, target_y, float(i + 1) / float(n_steps))
+		var h_i := t_top - base_y
+		var cz := z_start - tread_d * (float(i) + 0.5)
+		var tread := MeshInstance3D.new()
+		tread.name = "BoardingStepTread_%d" % i
+		var bm := BoxMesh.new()
+		bm.size = Vector3(step_w, h_i, tread_d + 0.04)
+		tread.mesh = bm
+		tread.material_override = marble_mat
+		tread.position = Vector3(step_cx, base_y + h_i * 0.5, cz)
+		root_steps.add_child(tread)
+
+	# Twin low carved marble cheek curbs flanking the steps (matching balustrade stone tone)
+	var slope_ang := atan2(target_y, total_d)
+	var curb_h := 0.36
+	var curb_w := 0.26
+	var curb_len := sqrt(total_d * total_d + target_y * target_y) + 0.16
+	var z_mid := 0.5 * (z_start + z_end)
+	var y_mid := 0.5 * target_y
+
+	var body := StaticBody3D.new()
+	body.name = "BoatBoardingStepsCollider"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.set_meta("surface_type", "stone")
+	root_steps.add_child(body)
+
+	var ramp_col := CollisionShape3D.new()
+	ramp_col.name = "BoardingRampShape"
+	var convex := ConvexPolygonShape3D.new()
+	var hw := step_w * 0.5
+	convex.points = PackedVector3Array([
+		Vector3(-hw, 0.0, z_start + 0.15), Vector3(hw, 0.0, z_start + 0.15),
+		Vector3(-hw, target_y, z_end), Vector3(hw, target_y, z_end),
+		Vector3(-hw, base_y, z_start + 0.15), Vector3(hw, base_y, z_start + 0.15),
+		Vector3(-hw, base_y, z_end), Vector3(hw, base_y, z_end),
+	])
+	ramp_col.shape = convex
+	ramp_col.position = Vector3(step_cx, 0.0, 0.0)
+	body.add_child(ramp_col)
+
+	for side in [-1.0, 1.0]:
+		var cx_side: float = step_cx + side * (step_w * 0.5 + curb_w * 0.5)
+		var curb := MeshInstance3D.new()
+		curb.name = "BoardingCurb_%s" % ("R" if side > 0 else "L")
+		var cbm := BoxMesh.new()
+		cbm.size = Vector3(curb_w, curb_h, curb_len)
+		curb.mesh = cbm
+		curb.material_override = marble_mat
+		curb.position = Vector3(cx_side, y_mid + curb_h * 0.5, z_mid)
+		curb.rotation.x = slope_ang
+		root_steps.add_child(curb)
+
+		var ccol := CollisionShape3D.new()
+		ccol.name = "BoardingCurbCol_%s" % ("R" if side > 0 else "L")
+		var cbox := BoxShape3D.new()
+		cbox.size = Vector3(curb_w + 0.04, curb_h + 0.12, curb_len + 0.08)
+		ccol.shape = cbox
+		ccol.position = Vector3(cx_side, y_mid + curb_h * 0.5, z_mid)
+		ccol.rotation.x = slope_ang
+		body.add_child(ccol)
+
+
 # -------------------------------------------------------------------------
 # 3. Marble Boat (清晏舫) Mooring, Material Wiring, & Ice-Crack Collar
 # -------------------------------------------------------------------------
@@ -426,6 +489,7 @@ func _mount_marble_boat_and_ice_ring() -> void:
 	boat_root.rotation.y = BOAT_YAW
 	_gen_root.add_child(boat_root)
 
+	var boat_meta := _load_boat_meta()
 	var boat_inst := _load_glb_disk_first(GLB_MARBLE_BOAT)
 	var using_b2_boat := boat_inst != null
 	if boat_inst == null and ResourceLoader.exists(GLB_MARBLE_BOAT_FALLBACK):
@@ -442,14 +506,10 @@ func _mount_marble_boat_and_ice_ring() -> void:
 
 	# Solid hull collision fitted tightly to marble_boat_meta.json span_xyz_godot (+0.25m margin)
 	var col_size := Vector3(6.16, 5.4, 18.88)
-	if using_b2_boat:
-		var abs_meta := ProjectSettings.globalize_path(GLB_MARBLE_BOAT_META)
-		if FileAccess.file_exists(abs_meta):
-			var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(abs_meta))
-			if parsed is Dictionary and (parsed as Dictionary).has("span_xyz_godot"):
-				var sp: Array = (parsed as Dictionary)["span_xyz_godot"]
-				if sp.size() >= 3:
-					col_size = Vector3(float(sp[0]) + 0.25, maxf(5.0, float(sp[1]) * 0.72), float(sp[2]) + 0.25)
+	if using_b2_boat and boat_meta.has("span_xyz_godot"):
+		var sp: Array = boat_meta["span_xyz_godot"]
+		if sp.size() >= 3:
+			col_size = Vector3(float(sp[0]) + 0.25, maxf(5.0, float(sp[1]) * 0.72), float(sp[2]) + 0.25)
 	var boat_col_body := StaticBody3D.new()
 	boat_col_body.name = "MarbleBoatCollider"
 	var bshape := BoxShape3D.new()
@@ -460,19 +520,36 @@ func _mount_marble_boat_and_ice_ring() -> void:
 	boat_col_body.add_child(bcol)
 	boat_root.add_child(boat_col_body)
 
-	# Two warm cabin lights inside the lower & upper glazed galleries at night
-	for cy in [2.9, 5.4]:
+	# Tight interior-only shadow-casting warm amber cabin lights ("外冷内暖": hull blocks light spilling outside!)
+	var f1_pos := Vector3(0.0, 2.85, 0.25)
+	var f2_pos := Vector3(0.0, 5.65, 0.35)
+	var f1_arr: Variant = boat_meta.get("floor1_light_local", [])
+	if f1_arr is Array and (f1_arr as Array).size() >= 3:
+		f1_pos = Vector3(float(f1_arr[0]), float(f1_arr[1]), float(f1_arr[2]))
+	var f2_arr: Variant = boat_meta.get("floor2_light_local", [])
+	if f2_arr is Array and (f2_arr as Array).size() >= 3:
+		f2_pos = Vector3(float(f2_arr[0]), float(f2_arr[1]), float(f2_arr[2]))
+
+	var cabin_defs := [
+		["BoatCabinLight_1F", f1_pos + Vector3(0.0, -0.18, 0.0), 4.6, 1.35],
+		["BoatCabinLight_2F", f2_pos + Vector3(0.0, -0.05, 0.0), 4.2, 1.55],
+	]
+	for cd in cabin_defs:
 		var clight := OmniLight3D.new()
-		clight.name = "BoatCabinLight_%.1f" % cy
-		clight.position = Vector3(0.0, cy, 0.5)
-		clight.light_color = Color(1.0, 0.76, 0.40)
+		clight.name = String(cd[0])
+		clight.position = cd[1] as Vector3
+		clight.light_color = Color(1.0, 0.62, 0.22)
 		clight.light_energy = 0.0
-		clight.omni_range = 16.0
-		clight.omni_attenuation = 1.1
-		clight.shadow_enabled = false
+		clight.omni_range = float(cd[2])
+		clight.omni_attenuation = 2.15
+		clight.omni_shadow_mode = OmniLight3D.SHADOW_DUAL_PARABOLOID
+		clight.shadow_bias = 0.03
+		clight.shadow_normal_bias = 0.9
+		clight.shadow_blur = 2.2
+		clight.shadow_enabled = true
 		clight.visible = false
 		boat_root.add_child(clight)
-		_night_lights.append({"light": clight, "max_energy": 4.2})
+		_night_lights.append({"light": clight, "max_energy": float(cd[3])})
 
 	# Subtle ice-crack frost collar hugging the moored hull at lake level (y = -1.185)
 	_build_waterline_ice_crack_ring(boat_root)
@@ -510,25 +587,40 @@ func _apply_b2_boat_pbr_snow_materials(root_node: Node) -> void:
 		if cur is MeshInstance3D and (cur as MeshInstance3D).mesh != null:
 			var mi := cur as MeshInstance3D
 			var mesh := mi.mesh
+			var is_glass_node := mi.name.to_lower().contains("glass")
 			for s_idx in range(mesh.get_surface_count()):
 				var orig := mesh.surface_get_material(s_idx)
+				var mname := orig.resource_name.to_lower() if orig != null else ""
+				if is_glass_node or mname.contains("glass") or mname.contains("window"):
+					var gm := StandardMaterial3D.new()
+					gm.albedo_color = Color(0.04, 0.06, 0.09)
+					gm.roughness = 0.14
+					gm.metallic = 0.16
+					gm.emission = Color(1.0, 0.64, 0.22)
+					gm.emission_enabled = false
+					gm.emission_energy_multiplier = 0.0
+					mi.set_surface_override_material(s_idx, gm)
+					mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+					_boat_glass_mats.append(gm)
+					continue
 				if orig is StandardMaterial3D:
 					var std := orig as StandardMaterial3D
 					var sm := ShaderMaterial.new()
 					sm.shader = snow_shader
-					sm.set_shader_parameter("albedo_color", std.albedo_color)
-					sm.set_shader_parameter("roughness_val", 0.78)
+					sm.set_shader_parameter("albedo_color", std.albedo_color * Color(0.82, 0.86, 0.92))
+					sm.set_shader_parameter("roughness_val", 0.88)
 					sm.set_shader_parameter("metallic_val", 1.0 if std.roughness_texture != null else std.metallic)
 					sm.set_shader_parameter("orm_packed", std.roughness_texture != null)
-					sm.set_shader_parameter("snow_amount", 0.74)
-					sm.set_shader_parameter("snow_max_opacity", 0.56)
-					sm.set_shader_parameter("snow_threshold", 0.62)
-					sm.set_shader_parameter("snow_softness", 0.22)
+					sm.set_shader_parameter("snow_amount", 0.78)
+					sm.set_shader_parameter("snow_max_opacity", 0.64)
+					sm.set_shader_parameter("snow_threshold", 0.56)
+					sm.set_shader_parameter("snow_softness", 0.30)
+					sm.set_shader_parameter("snow_roughness", 0.80)
 					sm.set_shader_parameter("snow_color", Vector3(0.92, 0.95, 0.99))
-					sm.set_shader_parameter("glint_strength", 0.14)
+					sm.set_shader_parameter("glint_strength", 0.18)
 					sm.set_shader_parameter("noise_scale", 0.30)
 					sm.set_shader_parameter("snow_uv_scale", 0.24)
-					sm.set_shader_parameter("emission_color", Vector3(1.0, 0.74, 0.36))
+					sm.set_shader_parameter("emission_color", Vector3(0.0, 0.0, 0.0))
 					sm.set_shader_parameter("emission_strength", 0.0)
 					if std.albedo_texture != null:
 						sm.set_shader_parameter("albedo_texture", std.albedo_texture)
@@ -635,10 +727,10 @@ func _build_waterline_ice_crack_ring(boat_root: Node3D) -> void:
 
 
 func _batch_static_pier_geometry() -> void:
-	# Batch procedural quay / balustrade geometry while leaving MarbleBoatGLB + lanterns intact
+	# Batch procedural quay / balustrade geometry while keeping dynamic boat, steps, and LandmarkLampStands live
 	var skips: Array[Node] = []
 	for ch in _gen_root.get_children():
-		if ch.name == "QingyanfangMarbleBoat" or ch.name.begins_with("PierLantern"):
+		if ch.name == "QingyanfangMarbleBoat" or ch.name == "PierBoatBoardingSteps" or ch.name.begins_with("PierLampStand"):
 			skips.append(ch)
 	var batch_holder := Node3D.new()
 	batch_holder.name = "BatchedPierMeshes"

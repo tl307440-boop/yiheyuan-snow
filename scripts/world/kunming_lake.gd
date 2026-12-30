@@ -22,6 +22,7 @@ const ROCK_RGH_PATH := "res://assets/textures/pbr/rock_cliff/rock_cliff_rough_2k
 const KUORU_PAV_GLB_PATH := "res://TripoModels/KuoruPavilion/KuoruPavilion.glb"
 const KUORU_PAV_META_PATH := "res://TripoModels/KuoruPavilion/kuoru_pavilion_meta.json"
 const BRIDGE_17_GLB_PATH := "res://TripoModels/SeventeenArchBridge/SeventeenArchBridge.glb"
+const BRIDGE_17_META_PATH := "res://TripoModels/SeventeenArchBridge/seventeen_arch_bridge_meta.json"
 const TAIHU_CLIFF_GLB_PATH := "res://TripoModels/TaihuCliff/TaihuCliff.glb"
 
 @onready var _lake_surface: MeshInstance3D = $LakeSurface
@@ -286,12 +287,24 @@ func _build_seventeen_arch_bridge() -> void:
 	var b17_model := _load_glb_disk_first(BRIDGE_17_GLB_PATH)
 	if b17_model != null:
 		b17_model.name = "SeventeenArchBridgeGLB"
-		_wrap_b2_snow_model(b17_model, 0.66, 0.56, 0.80)
+		_wrap_b2_snow_model(b17_model, 0.68, 0.54, 0.82, Color(0.84, 0.87, 0.92), 0.86)
 		_bridge_root.add_child(b17_model)
 
-		# Subtle restrained warm deep-amber arch-vault night lights (2.8 / 4.2 / 2.8)
+		var b17_meta: Dictionary = {}
+		var b17_meta_abs := ProjectSettings.globalize_path(BRIDGE_17_META_PATH)
+		if FileAccess.file_exists(b17_meta_abs):
+			var parsed_b: Variant = JSON.parse_string(FileAccess.get_file_as_string(b17_meta_abs))
+			if parsed_b is Dictionary:
+				b17_meta = parsed_b as Dictionary
+
+		# Grounded ice-contact snow/slush collars hugging all 18 piers at lake ice level
+		_build_bridge_pier_ice_collars(b17_meta)
+		# Continuous walkable/skateable roadway slab & guard rails for future bridge traversal
+		_build_bridge_walkable_collider(b17_meta, half_len)
+
+		# Subtle restrained warm deep-amber arch-vault night lights (2.2 / 3.4 / 2.2)
 		var b_xs: Array[float] = [-30.0, 0.0, 30.0]
-		var b_es: Array[float] = [2.8, 4.2, 2.8]
+		var b_es: Array[float] = [2.2, 3.4, 2.2]
 		for li in range(b_xs.size()):
 			var lx := b_xs[li]
 			var l := OmniLight3D.new()
@@ -299,8 +312,8 @@ func _build_seventeen_arch_bridge() -> void:
 			l.position = Vector3(lx, _bridge_deck_y(lx, half_len) - 2.6, 0.0)
 			l.light_color = Color(1.0, 0.70, 0.30)
 			l.light_energy = 0.0
-			l.omni_range = 42.0
-			l.omni_attenuation = 1.0
+			l.omni_range = 36.0
+			l.omni_attenuation = 1.05
 			l.shadow_enabled = false
 			l.visible = false
 			_bridge_root.add_child(l)
@@ -748,7 +761,126 @@ func _load_glb_disk_first(res_path: String) -> Node3D:
 	return null
 
 
-func _wrap_b2_snow_model(model_root: Node, snow_max_op: float, snow_thresh: float, snow_amt: float) -> void:
+func _build_bridge_pier_ice_collars(b17_meta: Dictionary) -> void:
+	var pier_xs: Array[float] = []
+	var raw_xs: Variant = b17_meta.get("pier_x_positions", [])
+	if raw_xs is Array and (raw_xs as Array).size() > 0:
+		for xv in (raw_xs as Array):
+			pier_xs.append(float(xv))
+	else:
+		for i in range(18):
+			pier_xs.append(lerpf(-68.0, 68.0, float(i) / 17.0))
+
+	# Single tapered octagonal wet-slush/snow collar mesh instanced across all piers (1 draw call)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs := 8
+	var rx_top := 1.45
+	var rz_top := 4.85
+	var rx_bot := 2.35
+	var rz_bot := 5.75
+	var y_top := 0.24
+	var y_bot := -0.10
+	for i in range(segs):
+		var a0 := float(i) / float(segs) * TAU + PI / float(segs)
+		var a1 := float(i + 1) / float(segs) * TAU + PI / float(segs)
+		var b0 := Vector3(cos(a0) * rx_bot, y_bot, sin(a0) * rz_bot)
+		var b1 := Vector3(cos(a1) * rx_bot, y_bot, sin(a1) * rz_bot)
+		var t1 := Vector3(cos(a1) * rx_top, y_top, sin(a1) * rz_top)
+		var t0 := Vector3(cos(a0) * rx_top, y_top, sin(a0) * rz_top)
+		_add_quad(st, b1, b0, t0, t1)
+	st.generate_normals()
+
+	var collar_mat := _make_snow_material(
+		Color(0.32, 0.37, 0.44), 0.92, 0.86, 0.36, 0.26, 0.35, 0.12,
+		_tex_snow_diff, _tex_snow_nor, _tex_snow_rgh, Vector2(1.0, 1.0), 0.45, 0.32, 0.70
+	)
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = st.commit()
+	mm.instance_count = pier_xs.size()
+	for i in range(pier_xs.size()):
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, Vector3(pier_xs[i], 0.0, 0.0)))
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "BridgePierIceCollars"
+	mmi.multimesh = mm
+	mmi.material_override = collar_mat
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_bridge_root.add_child(mmi)
+
+
+func _build_bridge_walkable_collider(b17_meta: Dictionary, half_len: float) -> void:
+	var samples: Array[Vector2] = []
+	var raw_s: Variant = b17_meta.get("deck_samples", [])
+	if raw_s is Array and (raw_s as Array).size() >= 3:
+		for item in (raw_s as Array):
+			if item is Array and (item as Array).size() >= 2:
+				samples.append(Vector2(float(item[0]), float(item[1])))
+	else:
+		for i in range(37):
+			var px := lerpf(-half_len, half_len, float(i) / 36.0)
+			samples.append(Vector2(px, _bridge_deck_y(px, half_len)))
+
+	# Add smooth end approach ramps connecting ±74m ends down to islet snow level (y=0.0 local)
+	if samples.size() >= 2:
+		var first_p := samples[0]
+		var last_p := samples[samples.size() - 1]
+		samples.insert(0, Vector2(first_p.x - 7.5, 0.0))
+		samples.append(Vector2(last_p.x + 7.5, 0.0))
+
+	var deck_hw := float(b17_meta.get("deck_half_w", 3.10))
+	var slab_h := 0.45
+	var rail_h := 1.15
+	var rail_thick := 0.45
+
+	var body := StaticBody3D.new()
+	body.name = "BridgeDeckWalkableCollider"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.set_meta("surface_type", "stone")
+	_bridge_root.add_child(body)
+
+	for i in range(samples.size() - 1):
+		var p0 := Vector3(samples[i].x, samples[i].y, 0.0)
+		var p1 := Vector3(samples[i + 1].x, samples[i + 1].y, 0.0)
+		var chord := p1 - p0
+		var seg_len := chord.length()
+		if seg_len < 0.05:
+			continue
+		var slope_ang := atan2(chord.y, chord.x)
+		var bs := Basis(Vector3.BACK, slope_ang)
+		var up_v := (bs * Vector3.UP).normalized()
+		var mid := (p0 + p1) * 0.5
+
+		var deck_col := CollisionShape3D.new()
+		deck_col.name = "BridgeDeckSeg_%02d" % i
+		var box := BoxShape3D.new()
+		box.size = Vector3(seg_len + 0.16, slab_h, deck_hw * 2.0)
+		deck_col.shape = box
+		deck_col.transform = Transform3D(bs, mid - up_v * (slab_h * 0.5))
+		body.add_child(deck_col)
+
+		# Twin parapet guard walls along bridge span (skip outer ramps so players step freely on/off)
+		if i > 0 and i < samples.size() - 2:
+			for side in [-1.0, 1.0]:
+				var rc := CollisionShape3D.new()
+				rc.name = "BridgeRail_%02d_%s" % [i, "S" if side > 0 else "N"]
+				var rbox := BoxShape3D.new()
+				rbox.size = Vector3(seg_len + 0.12, rail_h, rail_thick)
+				rc.shape = rbox
+				rc.transform = Transform3D(bs, mid + up_v * (rail_h * 0.5) + Vector3(0.0, 0.0, side * (deck_hw + rail_thick * 0.5)))
+				body.add_child(rc)
+
+
+func _wrap_b2_snow_model(
+	model_root: Node,
+	snow_max_op: float,
+	snow_thresh: float,
+	snow_amt: float,
+	albedo_tint: Color = Color.WHITE,
+	rough_v: float = 0.78
+) -> void:
 	if _snow_shader == null:
 		return
 	var stack: Array[Node] = [model_root]
@@ -765,8 +897,8 @@ func _wrap_b2_snow_model(model_root: Node, snow_max_op: float, snow_thresh: floa
 						continue
 					var sm := ShaderMaterial.new()
 					sm.shader = _snow_shader
-					sm.set_shader_parameter("albedo_color", std.albedo_color)
-					sm.set_shader_parameter("roughness_val", 0.78)
+					sm.set_shader_parameter("albedo_color", std.albedo_color * albedo_tint)
+					sm.set_shader_parameter("roughness_val", rough_v)
 					sm.set_shader_parameter("metallic_val", 1.0 if std.roughness_texture != null else std.metallic)
 					sm.set_shader_parameter("orm_packed", std.roughness_texture != null)
 					sm.set_shader_parameter("snow_amount", snow_amt)

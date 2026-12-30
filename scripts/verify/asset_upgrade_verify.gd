@@ -72,6 +72,8 @@ func _run() -> void:
 		await _save("01_b1_1625_hill_panorama")
 	elif _mode == "b2":
 		await _save("01_b2_1625_hill_panorama")
+	elif _mode == "b2_v2":
+		pass
 	else:
 		await _save("01_upgrade_1625_hill_panorama")
 
@@ -99,6 +101,11 @@ func _run() -> void:
 		await _save("02_b2_1941_hill_night")
 		await _run_b2_shots(atmo)
 		print("ASSET_UPGRADE_B2_DONE")
+		quit(0)
+		return
+	elif _mode == "b2_v2":
+		await _run_b2_v2_shots(atmo)
+		print("ASSET_UPGRADE_B2_V2_DONE")
 		quit(0)
 		return
 	else:
@@ -213,6 +220,78 @@ func _sample_perf(warmup: int, frames: int) -> Dictionary:
 		"draw_calls": dc_acc / maxi(frames, 1),
 		"prims": pr_acc / maxi(frames, 1),
 	}
+
+
+func _run_b2_v2_shots(atmo: Node) -> void:
+	var lake := _main_scene.get_node_or_null("KunmingLake")
+	var bridge := lake.get_node_or_null("SeventeenArchBridge") as Node3D if lake != null else null
+	var pier := _main_scene.get_node_or_null("MarbleBoatPier")
+	var boat := pier.find_child("QingyanfangMarbleBoat", true, false) as Node3D if pier != null else null
+
+	# Telemetry readout
+	var bcol := bridge.get_node_or_null("BridgeDeckWalkableCollider") if bridge != null else null
+	var bcollars := bridge.get_node_or_null("BridgePierIceCollars") as MultiMeshInstance3D if bridge != null else null
+	print("BRIDGE_WALKABLE_SHAPES=%d BRIDGE_PIER_COLLARS=%d" % [
+		bcol.get_child_count() if bcol != null else 0,
+		bcollars.multimesh.instance_count if (bcollars != null and bcollars.multimesh != null) else 0,
+	])
+	var lamp_cnt := 0
+	var boat_nodes: Array[String] = []
+	if pier != null:
+		var gen := pier.get_node_or_null("GeneratedMarbleBoatPier")
+		if gen != null:
+			for c in gen.get_children():
+				if c.name.begins_with("PierLampStand"):
+					lamp_cnt += 1
+	if boat != null:
+		var stack: Array[Node] = [boat]
+		while not stack.is_empty():
+			var cur: Node = stack.pop_back()
+			if cur is MeshInstance3D:
+				boat_nodes.append(String(cur.name))
+			for ch in cur.get_children():
+				stack.append(ch)
+	print("PIER_LAMP_STANDS=%d BOAT_NODES=%s" % [lamp_cnt, str(boat_nodes)])
+
+	# Shot 01: 19:41 exact framing of User Image 1 (full 17-Arch Bridge + Longevity Hill)
+	if atmo != null and atmo.has_method("set_preset"):
+		atmo.call("set_preset", 2, true)
+	_aim_cam(Vector3(36.0, 12.5, -92.0), Vector3(148.0, 9.0, -210.0), 48.0)
+	await _save("01_v2_1941_bridge_panorama")
+
+	# Shot 03: 19:41 bridge central piers & ice-contact snow/slush collars
+	if bridge != null:
+		var bp := bridge.global_position
+		var b_fwd := (bridge.global_basis * Vector3(0.0, 0.0, 1.0)).normalized()
+		var b_right := (bridge.global_basis * Vector3(1.0, 0.0, 0.0)).normalized()
+		_aim_cam(bp + b_fwd * 40.0 + b_right * 10.0 + Vector3(0.0, 4.2, 0.0), bp + b_right * 6.0 + Vector3(0.0, 2.2, 0.0), 46.0)
+		await _save("03_v2_1941_bridge_piers_night")
+
+		# Shot 02: 16:25 daylight close-up of central 3-5 arches & mirrored bridge crest
+		if atmo != null and atmo.has_method("set_preset"):
+			atmo.call("set_preset", 0, true)
+		_aim_cam(bp + b_fwd * 52.0 + Vector3(0.0, 11.0, 0.0), bp + Vector3(0.0, 5.2, 0.0), 44.0)
+		await _save("02_v2_1625_bridge_midspan")
+
+	if boat != null:
+		var bw := boat.global_position
+		# Shot 04: 16:25 daylight Marble Boat matching User Image 2 (pier overlooking starboard side)
+		if atmo != null and atmo.has_method("set_preset"):
+			atmo.call("set_preset", 0, true)
+		_aim_cam(Vector3(-23.0, 7.6, -61.0), bw + Vector3(0.0, 3.6, 0.2), 48.0)
+		await _save("04_v2_1625_boat_closeup")
+
+		# Shot 05: 19:41 snowy night exact User Image 2 angle ("外冷内暖" deep-blue exterior + warm cabin!)
+		if atmo != null and atmo.has_method("set_preset"):
+			atmo.call("set_preset", 2, true)
+		_aim_cam(Vector3(-23.0, 7.6, -61.0), bw + Vector3(0.0, 3.6, 0.2), 48.0)
+		await _save("05_v2_1941_boat_night_closeup")
+
+		# Shot 06: Eye-level shot from pier boarding doorway across new Hanbaiyu steps to boat deck
+		if atmo != null and atmo.has_method("set_preset"):
+			atmo.call("set_preset", 0, true)
+		_aim_cam(Vector3(-25.8, 2.2, -68.2), Vector3(-21.2, 0.7, -75.8), 52.0)
+		await _save("06_v2_boat_boarding_steps_view")
 
 
 func _run_b2_shots(atmo: Node) -> void:

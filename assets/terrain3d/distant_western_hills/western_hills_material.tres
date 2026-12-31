@@ -1,0 +1,11 @@
+[gd_resource type="Terrain3DMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/shaders/distant_hills_terrain.gdshader" id="1_42tq5"]
+
+[resource]
+world_background = 0
+texture_filtering = 1
+auto_shader_enabled = true
+shader_override_enabled = true
+shader_override = ExtResource("1_42tq5")
+displacement_scale = 0.0

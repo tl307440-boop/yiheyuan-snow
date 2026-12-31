@@ -14,6 +14,7 @@
 [ext_resource type="PackedScene" path="res://scenes/ui/minimal_hud.tscn" id="12_hud"]
 [ext_resource type="Script" uid="uid://cpo2e2uc7x40b" path="res://scripts/player/bench_sit_controller.gd" id="13_bench"]
 [ext_resource type="PackedScene" path="res://scenes/ui/photo_journal.tscn" id="14_journal"]
+[ext_resource type="PackedScene" path="res://scenes/world/distant_western_hills.tscn" id="15_western_hills"]
 
 [node name="Main" type="Node3D" unique_id=1727686681]
 script = ExtResource("1_main")
@@ -27,6 +28,8 @@ marble_boat_pier_path = NodePath("../MarbleBoatPier")
 [node name="KunmingLake" parent="." unique_id=1613234223 instance=ExtResource("3_lake")]
 
 [node name="LongevityHill" parent="." unique_id=1968739358 instance=ExtResource("4_hill")]
+
+[node name="DistantWesternHills" parent="." instance=ExtResource("15_western_hills")]
 
 [node name="LongCorridor" parent="." unique_id=207846966 instance=ExtResource("5_corridor")]
 

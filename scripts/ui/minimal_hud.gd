@@ -40,6 +40,21 @@ var _corner_toast_tween: Tween
 var _tour_bar: HBoxContainer
 var _tour_dots: Array[Panel] = []
 var _tour_lit_count: int = 0
+var _skate_ref: Node = null
+var _skate_combo_panel: PanelContainer
+var _skate_combo_tricks_label: Label
+var _skate_combo_score_label: Label
+var _skate_balance_ctrl: Control
+var _skate_flow_pill: PanelContainer
+var _skate_flow_label: Label
+var _skate_flow_bar: Control
+var _skate_balance_active: bool = false
+var _skate_balance_kind: String = ""
+var _skate_balance_value: float = 0.0
+var _skate_banner_timer: float = 0.0
+var _skate_banner_mode: String = "" # "", "land", "stumble"
+var _skate_banner_text: String = ""
+var _skate_is_riding: bool = false
 var _hud_visible: bool = true
 var _hud_tween: Tween
 var _walk_prompt_dismissed: bool = false
@@ -54,6 +69,7 @@ func _ready() -> void:
 	_build_bench_prompt_capsule()
 	_build_corner_toast()
 	_build_tour_lantern_bar()
+	_build_skate_hud()
 	if _shutter_flash != null:
 		_shutter_flash.color = Color(1.0, 1.0, 1.0, 0.0)
 		_shutter_flash.visible = false
@@ -65,6 +81,7 @@ func _process(delta: float) -> void:
 		_pulse_time += delta
 		var breath := 0.84 + 0.14 * sin(_pulse_time * 2.1)
 		_walk_prompt_capsule.modulate.a = breath
+	_update_skate_hud(delta)
 
 
 func bind_systems(atmo: Node, walker: Node, photo_mode: Node, bench_sit: Node = null, snowman: Node = null) -> void:
@@ -127,10 +144,28 @@ func set_snowman_prompt(prompt_visible: bool, text: String = "") -> void:
 func bind_skate(skate: Node) -> void:
 	if skate == null:
 		return
+	_skate_ref = skate
 	if skate.has_signal("skate_prompt_changed") and not skate.is_connected("skate_prompt_changed", set_skate_prompt):
 		skate.connect("skate_prompt_changed", set_skate_prompt)
 	if skate.has_signal("ribbon_toast_requested") and not skate.is_connected("ribbon_toast_requested", show_corner_toast):
 		skate.connect("ribbon_toast_requested", show_corner_toast)
+	if skate.has_signal("combo_changed") and not skate.is_connected("combo_changed", _on_skate_combo_changed):
+		skate.connect("combo_changed", _on_skate_combo_changed)
+	if skate.has_signal("combo_landed") and not skate.is_connected("combo_landed", _on_skate_combo_landed):
+		skate.connect("combo_landed", _on_skate_combo_landed)
+	if skate.has_signal("combo_stumbled") and not skate.is_connected("combo_stumbled", _on_skate_combo_stumbled):
+		skate.connect("combo_stumbled", _on_skate_combo_stumbled)
+	if skate.has_signal("balance_changed") and not skate.is_connected("balance_changed", _on_skate_balance_changed):
+		skate.connect("balance_changed", _on_skate_balance_changed)
+	if skate.has_signal("skate_mounted") and not skate.is_connected("skate_mounted", _on_skate_mounted):
+		skate.connect("skate_mounted", _on_skate_mounted)
+	if skate.has_signal("skate_dismounted") and not skate.is_connected("skate_dismounted", _on_skate_dismounted):
+		skate.connect("skate_dismounted", _on_skate_dismounted)
+	if skate.has_signal("flow_ready_changed") and not skate.is_connected("flow_ready_changed", _on_skate_flow_ready_changed):
+		skate.connect("flow_ready_changed", _on_skate_flow_ready_changed)
+	if skate.has_method("is_skating"):
+		_skate_is_riding = bool(skate.call("is_skating"))
+	_refresh_skate_combo_display()
 
 
 func show_corner_toast(text: String, accent: Color = Color(0.92, 0.96, 1.0), duration: float = 1.0) -> void:
@@ -151,6 +186,29 @@ func show_corner_toast(text: String, accent: Color = Color(0.92, 0.96, 1.0), dur
 		if _corner_toast_panel != null:
 			_corner_toast_panel.visible = false
 	)
+
+
+func show_gap_toast(gap_name: String, points: int) -> void:
+	show_corner_toast("飞跃 · %s  +%d" % [gap_name, points], Color(1.0, 0.88, 0.56), 1.45)
+
+
+func get_skate_hud_state() -> Dictionary:
+	var flow_ready := false
+	if _skate_ref != null and is_instance_valid(_skate_ref) and _skate_ref.has_method("get_combo_tracker"):
+		var ct: Variant = _skate_ref.call("get_combo_tracker")
+		if ct != null:
+			flow_ready = bool(ct.get("flow_ready"))
+	return {
+		"combo_visible": _skate_combo_panel != null and _skate_combo_panel.visible and _skate_combo_panel.modulate.a > 0.05,
+		"combo_tricks_text": _skate_combo_tricks_label.text if _skate_combo_tricks_label != null else "",
+		"combo_score_text": _skate_combo_score_label.text if _skate_combo_score_label != null else "",
+		"balance_active": _skate_balance_active and _skate_balance_ctrl != null and _skate_balance_ctrl.visible,
+		"balance_kind": _skate_balance_kind,
+		"balance_value": _skate_balance_value,
+		"flow_visible": _skate_flow_pill != null and _skate_flow_pill.visible and _skate_flow_pill.modulate.a > 0.05,
+		"flow_text": _skate_flow_label.text if _skate_flow_label != null else "",
+		"flow_ready": flow_ready,
+	}
 
 
 func get_corner_toast_text() -> String:
@@ -416,6 +474,317 @@ func _build_tour_lantern_bar() -> void:
 	set_tour_progress([false, false, false, false, false], 0)
 
 
+func _build_skate_hud() -> void:
+	if _hud_root == null:
+		return
+	# 1. Frosted combo capsule centered cleanly ABOVE _bench_prompt_capsule
+	_skate_combo_panel = PanelContainer.new()
+	_skate_combo_panel.name = "SkateComboPanel"
+	_skate_combo_panel.layout_mode = 1
+	_skate_combo_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_skate_combo_panel.offset_left = 0.0
+	_skate_combo_panel.offset_right = 0.0
+	_skate_combo_panel.offset_top = -74.0
+	_skate_combo_panel.offset_bottom = -74.0
+	_skate_combo_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	_skate_combo_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_skate_combo_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skate_combo_panel.add_theme_stylebox_override("panel", _make_frosted_style(16, 7, 0.56, 12))
+	_skate_combo_panel.modulate.a = 0.0
+	_skate_combo_panel.visible = false
+	_hud_root.add_child(_skate_combo_panel)
+
+	var combo_box := VBoxContainer.new()
+	combo_box.add_theme_constant_override("separation", 2)
+	combo_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skate_combo_panel.add_child(combo_box)
+
+	_skate_combo_tricks_label = Label.new()
+	_skate_combo_tricks_label.name = "ComboTricksLabel"
+	_skate_combo_tricks_label.add_theme_font_override("font", _sys_font)
+	_skate_combo_tricks_label.add_theme_font_size_override("font_size", 12)
+	_skate_combo_tricks_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 0.95))
+	_skate_combo_tricks_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_skate_combo_tricks_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	combo_box.add_child(_skate_combo_tricks_label)
+
+	_skate_combo_score_label = Label.new()
+	_skate_combo_score_label.name = "ComboScoreLabel"
+	_skate_combo_score_label.add_theme_font_override("font", _sys_font)
+	_skate_combo_score_label.add_theme_font_size_override("font_size", 17)
+	_skate_combo_score_label.add_theme_color_override("font_color", Color(1.0, 0.87, 0.56, 0.98))
+	_skate_combo_score_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_skate_combo_score_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	combo_box.add_child(_skate_combo_score_label)
+
+	# 2. Delicate frosted balance gauge (horizontal for grind, vertical for press)
+	_skate_balance_ctrl = Control.new()
+	_skate_balance_ctrl.name = "SkateBalanceControl"
+	_skate_balance_ctrl.layout_mode = 1
+	_skate_balance_ctrl.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_skate_balance_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skate_balance_ctrl.visible = false
+	_skate_balance_ctrl.draw.connect(_draw_skate_balance)
+	_hud_root.add_child(_skate_balance_ctrl)
+
+	# 3. Top-right frosted score & flow meter pill (only visible while skating)
+	_skate_flow_pill = PanelContainer.new()
+	_skate_flow_pill.name = "SkateFlowPill"
+	_skate_flow_pill.layout_mode = 1
+	_skate_flow_pill.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_skate_flow_pill.offset_left = -20.0
+	_skate_flow_pill.offset_right = -20.0
+	_skate_flow_pill.offset_top = 56.0
+	_skate_flow_pill.offset_bottom = 56.0
+	_skate_flow_pill.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	_skate_flow_pill.grow_vertical = Control.GROW_DIRECTION_END
+	_skate_flow_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skate_flow_pill.add_theme_stylebox_override("panel", _make_frosted_style(12, 6, 0.50, 10))
+	_skate_flow_pill.modulate.a = 0.0
+	_skate_flow_pill.visible = false
+	_hud_root.add_child(_skate_flow_pill)
+
+	var flow_box := VBoxContainer.new()
+	flow_box.add_theme_constant_override("separation", 4)
+	flow_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skate_flow_pill.add_child(flow_box)
+
+	_skate_flow_label = Label.new()
+	_skate_flow_label.name = "SkateFlowLabel"
+	_skate_flow_label.add_theme_font_override("font", _sys_font)
+	_skate_flow_label.add_theme_font_size_override("font_size", 11)
+	_skate_flow_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 0.95))
+	_skate_flow_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_skate_flow_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skate_flow_label.text = "总分 0  ·  最佳 0"
+	flow_box.add_child(_skate_flow_label)
+
+	_skate_flow_bar = Control.new()
+	_skate_flow_bar.name = "SkateFlowBar"
+	_skate_flow_bar.custom_minimum_size = Vector2(148.0, 5.0)
+	_skate_flow_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_skate_flow_bar.draw.connect(_draw_skate_flow_bar)
+	flow_box.add_child(_skate_flow_bar)
+
+
+func _on_skate_mounted(_from_runup: bool) -> void:
+	_skate_is_riding = true
+	_refresh_skate_combo_display()
+
+
+func _on_skate_dismounted() -> void:
+	_skate_is_riding = false
+	_skate_balance_active = false
+	_skate_balance_kind = ""
+	_skate_balance_value = 0.0
+	_skate_banner_timer = 0.0
+	_skate_banner_mode = ""
+	if _skate_balance_ctrl != null:
+		_skate_balance_ctrl.visible = false
+	if _skate_combo_panel != null:
+		_skate_combo_panel.modulate.a = 0.0
+		_skate_combo_panel.visible = false
+	if _skate_flow_pill != null:
+		_skate_flow_pill.modulate.a = 0.0
+		_skate_flow_pill.visible = false
+
+
+func _on_skate_combo_changed() -> void:
+	_refresh_skate_combo_display()
+
+
+func _on_skate_combo_landed(points: int, _trick_count: int) -> void:
+	var best_hit := false
+	if _skate_ref != null and is_instance_valid(_skate_ref) and _skate_ref.has_method("get_combo_tracker"):
+		var ct: Variant = _skate_ref.call("get_combo_tracker")
+		if ct != null:
+			best_hit = (points >= int(ct.get("best_combo")) and points > 0)
+	_skate_banner_mode = "land"
+	_skate_banner_timer = 1.35
+	var suffix := "新纪录" if best_hit else "行云流水"
+	_skate_banner_text = "+%s  ·  %s" % [SkateComboTracker.format_points(points), suffix]
+	_refresh_skate_combo_display()
+
+
+func _on_skate_combo_stumbled(_lost_points: int, _reason: String) -> void:
+	_skate_banner_mode = "stumble"
+	_skate_banner_timer = 0.95
+	_skate_banner_text = "失衡踉跄"
+	_refresh_skate_combo_display()
+
+
+func _on_skate_balance_changed(kind: String, value: float, active: bool) -> void:
+	_skate_balance_active = active and _skate_is_riding
+	_skate_balance_kind = kind if _skate_balance_active else ""
+	_skate_balance_value = clampf(value, -1.0, 1.0)
+	if _skate_balance_ctrl != null:
+		_skate_balance_ctrl.visible = _skate_balance_active
+		if _skate_balance_active:
+			_skate_balance_ctrl.queue_redraw()
+
+
+func _on_skate_flow_ready_changed(ready: bool) -> void:
+	if ready and _skate_is_riding:
+		show_corner_toast("流光满溢 · A→D + 翻板释放特技", Color(1.0, 0.88, 0.56), 1.65)
+	_refresh_skate_combo_display()
+
+
+func _refresh_skate_combo_display() -> void:
+	if _skate_combo_panel == null or _skate_flow_pill == null:
+		return
+	var in_combo := false
+	var tricks_str := ""
+	var base_sum := 0
+	var mult := 0
+	var total := 0
+	var best := 0
+	var flow_ready := false
+	if _skate_ref != null and is_instance_valid(_skate_ref) and _skate_ref.has_method("get_combo_tracker"):
+		var ct: Variant = _skate_ref.call("get_combo_tracker")
+		if ct != null:
+			in_combo = bool(ct.get("in_combo"))
+			tricks_str = String(ct.call("combo_text"))
+			base_sum = int(ct.call("base_sum"))
+			mult = int(ct.call("multiplier"))
+			total = int(ct.get("total_score"))
+			best = int(ct.get("best_combo"))
+			flow_ready = bool(ct.get("flow_ready"))
+	if in_combo and _skate_banner_mode != "":
+		_skate_banner_timer = 0.0
+		_skate_banner_mode = ""
+
+	if in_combo and _skate_is_riding:
+		_skate_combo_tricks_label.visible = true
+		var parts := tricks_str.split(" + ", false)
+		if parts.size() > 6:
+			var tail_parts := parts.slice(parts.size() - 6, parts.size())
+			tricks_str = "… + " + " + ".join(tail_parts)
+		_skate_combo_tricks_label.text = tricks_str
+		_skate_combo_score_label.text = "%s  ×  %d" % [SkateComboTracker.format_points(base_sum), mult]
+		_skate_combo_score_label.add_theme_color_override("font_color", Color(1.0, 0.87, 0.56, 0.98))
+		_skate_combo_panel.visible = true
+	elif _skate_banner_timer > 0.0 and _skate_is_riding:
+		_skate_combo_tricks_label.visible = false
+		_skate_combo_score_label.text = _skate_banner_text
+		var col := Color(0.97, 0.62, 0.60, 0.96) if _skate_banner_mode == "stumble" else Color(1.0, 0.90, 0.60, 0.98)
+		_skate_combo_score_label.add_theme_color_override("font_color", col)
+		_skate_combo_panel.visible = true
+
+	if flow_ready:
+		_skate_flow_label.text = "流光满溢 · A→D+翻板"
+		_skate_flow_label.add_theme_color_override("font_color", Color(1.0, 0.88, 0.56, 0.98))
+	else:
+		_skate_flow_label.text = "总分 %s  ·  最佳 %s" % [SkateComboTracker.format_points(total), SkateComboTracker.format_points(best)]
+		_skate_flow_label.add_theme_color_override("font_color", Color(0.92, 0.96, 1.0, 0.94))
+
+
+func _update_skate_hud(delta: float) -> void:
+	if _skate_combo_panel == null or _skate_flow_pill == null:
+		return
+	var riding_now := _skate_is_riding
+	if _skate_ref != null and is_instance_valid(_skate_ref) and _skate_ref.has_method("is_skating"):
+		riding_now = bool(_skate_ref.call("is_skating"))
+		if riding_now != _skate_is_riding:
+			_skate_is_riding = riding_now
+			if not riding_now:
+				_on_skate_dismounted()
+				return
+
+	var in_combo := false
+	if _skate_ref != null and is_instance_valid(_skate_ref) and _skate_ref.has_method("get_combo_tracker"):
+		var ct: Variant = _skate_ref.call("get_combo_tracker")
+		if ct != null:
+			in_combo = bool(ct.get("in_combo"))
+
+	if _skate_banner_timer > 0.0:
+		_skate_banner_timer = maxf(0.0, _skate_banner_timer - delta)
+		if _skate_banner_timer <= 0.0:
+			_skate_banner_mode = ""
+
+	var want_combo := riding_now and (in_combo or _skate_banner_timer > 0.0)
+	var target_ca := 1.0 if want_combo else 0.0
+	if want_combo and not _skate_combo_panel.visible:
+		_skate_combo_panel.visible = true
+	_skate_combo_panel.modulate.a = lerpf(_skate_combo_panel.modulate.a, target_ca, 1.0 - exp(-14.0 * delta))
+	if not want_combo and _skate_combo_panel.modulate.a < 0.02:
+		_skate_combo_panel.modulate.a = 0.0
+		_skate_combo_panel.visible = false
+
+	var target_fa := 1.0 if riding_now else 0.0
+	if riding_now and not _skate_flow_pill.visible:
+		_skate_flow_pill.visible = true
+	_skate_flow_pill.modulate.a = lerpf(_skate_flow_pill.modulate.a, target_fa, 1.0 - exp(-10.0 * delta))
+	if not riding_now and _skate_flow_pill.modulate.a < 0.02:
+		_skate_flow_pill.modulate.a = 0.0
+		_skate_flow_pill.visible = false
+	elif _skate_flow_pill.visible and _skate_flow_bar != null:
+		_skate_flow_bar.queue_redraw()
+
+	if _skate_balance_ctrl != null and _skate_balance_ctrl.visible:
+		var still_bal := false
+		if _skate_ref != null and is_instance_valid(_skate_ref):
+			still_bal = (bool(_skate_ref.call("is_grinding")) if _skate_ref.has_method("is_grinding") else false) or (bool(_skate_ref.call("is_pressing")) if _skate_ref.has_method("is_pressing") else false)
+		if not still_bal or not riding_now:
+			_skate_balance_active = false
+			_skate_balance_kind = ""
+			_skate_balance_ctrl.visible = false
+		else:
+			_skate_balance_ctrl.queue_redraw()
+
+
+func _draw_skate_balance() -> void:
+	if not _skate_balance_active or _skate_balance_ctrl == null:
+		return
+	var sz := _skate_balance_ctrl.size
+	var v := clampf(_skate_balance_value, -1.0, 1.0)
+	if _skate_balance_kind == "grind":
+		var bw := 196.0
+		var bh := 10.0
+		var bx := (sz.x - bw) * 0.5
+		var by := sz.y - 146.0
+		_skate_balance_ctrl.draw_rect(Rect2(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0), Color(1.0, 1.0, 1.0, 0.24), false, 1.0)
+		_skate_balance_ctrl.draw_rect(Rect2(bx, by, bw, bh), Color(0.055, 0.072, 0.102, 0.62))
+		_skate_balance_ctrl.draw_rect(Rect2(bx, by, bw * 0.14, bh), Color(0.96, 0.72, 0.42, 0.42))
+		_skate_balance_ctrl.draw_rect(Rect2(bx + bw * 0.86, by, bw * 0.14, bh), Color(0.96, 0.72, 0.42, 0.42))
+		_skate_balance_ctrl.draw_rect(Rect2(bx + bw * 0.32, by, bw * 0.36, bh), Color(0.62, 0.90, 0.88, 0.36))
+		var px := bx + (v * 0.5 + 0.5) * bw
+		_skate_balance_ctrl.draw_circle(Vector2(px, by + bh * 0.5), 6.0, Color(0.96, 0.99, 1.0, 0.98))
+		_skate_balance_ctrl.draw_circle(Vector2(px, by + bh * 0.5), 3.0, Color(1.0, 0.88, 0.58, 0.95))
+	elif _skate_balance_kind == "press":
+		var bw := 10.0
+		var bh := 124.0
+		var bx := sz.x * 0.5 + 150.0
+		var by := sz.y * 0.5 - 62.0
+		_skate_balance_ctrl.draw_rect(Rect2(bx - 1.0, by - 1.0, bw + 2.0, bh + 2.0), Color(1.0, 1.0, 1.0, 0.24), false, 1.0)
+		_skate_balance_ctrl.draw_rect(Rect2(bx, by, bw, bh), Color(0.055, 0.072, 0.102, 0.62))
+		_skate_balance_ctrl.draw_rect(Rect2(bx, by, bw, bh * 0.14), Color(0.96, 0.72, 0.42, 0.42))
+		_skate_balance_ctrl.draw_rect(Rect2(bx, by + bh * 0.86, bw, bh * 0.14), Color(0.96, 0.72, 0.42, 0.42))
+		_skate_balance_ctrl.draw_rect(Rect2(bx, by + bh * 0.32, bw, bh * 0.36), Color(0.62, 0.90, 0.88, 0.36))
+		var py := by + (0.5 - v * 0.5) * bh
+		_skate_balance_ctrl.draw_circle(Vector2(bx + bw * 0.5, py), 6.0, Color(0.96, 0.99, 1.0, 0.98))
+		_skate_balance_ctrl.draw_circle(Vector2(bx + bw * 0.5, py), 3.0, Color(1.0, 0.88, 0.58, 0.95))
+
+
+func _draw_skate_flow_bar() -> void:
+	if _skate_flow_bar == null:
+		return
+	var sz := _skate_flow_bar.size
+	var f := 0.0
+	var ready := false
+	if _skate_ref != null and is_instance_valid(_skate_ref) and _skate_ref.has_method("get_combo_tracker"):
+		var ct: Variant = _skate_ref.call("get_combo_tracker")
+		if ct != null:
+			f = clampf(float(ct.get("flow_meter")) / 100.0, 0.0, 1.0)
+			ready = bool(ct.get("flow_ready"))
+	_skate_flow_bar.draw_rect(Rect2(Vector2.ZERO, sz), Color(1.0, 1.0, 1.0, 0.16))
+	var fill_col := Color(0.62, 0.85, 1.0, 0.90).lerp(Color(1.0, 0.86, 0.48, 0.98), f)
+	if ready:
+		var pulse := 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.008)
+		fill_col = Color(1.0, 0.86, 0.48, 0.98).lerp(Color(1.0, 0.98, 0.88, 1.0), pulse * 0.65)
+	if f > 0.001:
+		_skate_flow_bar.draw_rect(Rect2(Vector2.ZERO, Vector2(sz.x * f, sz.y)), fill_col)
+
+
 func _make_frosted_style(pad_x: int, pad_y: int, bg_alpha: float = 0.54, radius: int = 7) -> StyleBoxFlat:
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.055, 0.072, 0.102, bg_alpha)
@@ -454,7 +823,7 @@ func _apply_frosted_aesthetic() -> void:
 		_hint_label.add_theme_font_override("font", _sys_font)
 		_hint_label.add_theme_font_size_override("font_size", 11)
 		_hint_label.add_theme_color_override("font_color", Color(0.94, 0.96, 0.99, 0.92))
-		_hint_label.text = "摄影 (C) | 视角 (V) | 冰板 (E) | 跳跃/打磨 (Space) | 手账 (J) | 时间 (1/2/3) | 音乐 (P)"
+		_hint_label.text = "摄影(C) | 视角(V) | 滑板(R) | 手账(J) | 时间(1/2/3) | 音乐(P)"
 
 	if _walk_prompt_capsule != null:
 		_walk_prompt_capsule.add_theme_stylebox_override("panel", _make_frosted_style(14, 6, 0.46, 16))

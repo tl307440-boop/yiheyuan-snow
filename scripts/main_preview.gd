@@ -1,5 +1,5 @@
 extends Node3D
-## Bootstrap preview scene to verify Godot 4.7.2 Forward+ setup and MusicPlayer UI.
+## Bootstrap preview scene to verify Godot 4.8 Forward+ setup and MusicPlayer UI.
 
 @onready var _music_player: AmbientMusicPlayer = $HUD/MusicPlayer
 var _hud_visible: bool = true

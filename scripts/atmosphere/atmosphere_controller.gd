@@ -16,6 +16,7 @@ signal snow_intensity_changed(intensity: float)
 const TIME_MIN_HOURS := 16.0
 const TIME_MAX_HOURS := 20.5
 const PRESET_HOURS: Array[float] = [16.4167, 17.75, 19.6833] # 16:25, 17:45, 19:41
+const WINTER_BLEND_SKY_SHADER_PATH := "res://assets/shaders/winter_blend_sky.gdshader"
 
 @export var long_corridor_path: NodePath
 @export var longevity_hill_path: NodePath
@@ -26,6 +27,13 @@ const PRESET_HOURS: Array[float] = [16.4167, 17.75, 19.6833] # 16:25, 17:45, 19:
 @export_range(0, 2, 1) var initial_preset: int = 0
 @export var transition_speed: float = 3.4
 @export var scrub_hours_per_sec: float = 0.85
+@export var cloud_drift_speed: float = 0.018
+@export var adaptive_exposure_enabled: bool = true
+@export_range(0.0, 0.25, 0.01) var adaptive_exposure_max_ev: float = 0.24
+@export_range(0.5, 5.0, 0.1) var exposure_adapt_darken_tau: float = 1.6
+@export_range(0.5, 5.0, 0.1) var exposure_adapt_brighten_tau: float = 2.4
+@export var deterministic_capture_mode: bool = false
+@export var deterministic_cloud_phase: Vector2 = Vector2(1.25, 0.65)
 
 var current_preset_index: int = 0
 var current_time_hours: float = 16.4167
@@ -43,11 +51,23 @@ var _using_preset_label: bool = true
 @onready var _snow_weather: SnowWeather = $SnowWeather
 
 var _sky_mat: ProceduralSkyMaterial
-var _pano_sky_mat: PanoramaSkyMaterial
+var _blend_sky_mat: ShaderMaterial
 var _hdri_slots: Array[Texture2D] = [null, null, null]
 var _hdri_names: Array[String] = ["", "", ""]
 var _active_sky_mode: String = "procedural"
+var _last_blend_weight: float = 0.0
+var _cloud_phase: Vector2 = Vector2(1.25, 0.65)
 var _env: Environment
+
+var _base_exposure: float = 0.92
+var _current_exposure_ev: float = 0.0
+var _target_exposure_ev: float = 0.0
+var _last_glare_stimulus: float = 0.0
+var _last_shade_stimulus: float = 0.0
+var _last_cam_fwd: Vector3 = Vector3.ZERO
+var _has_last_cam_fwd: bool = false
+var _last_ang_speed: float = 0.0
+var _walker: Node
 
 var _long_corridor: Node
 var _longevity_hill: Node
@@ -108,8 +128,7 @@ func _process(delta: float) -> void:
 	if scrubbing:
 		_using_preset_label = false
 
-	var diff := absf(target_time_hours - current_time_hours)
-	if diff > 0.0005 or scrubbing:
+	if absf(target_time_hours - current_time_hours) > 0.0005 or scrubbing:
 		var w := 1.0 - exp(-transition_speed * delta)
 		if scrubbing:
 			w = 1.0 - exp(-9.0 * delta)
@@ -117,6 +136,9 @@ func _process(delta: float) -> void:
 		if absf(target_time_hours - current_time_hours) < 0.0008 and not scrubbing:
 			current_time_hours = target_time_hours
 		_apply_time_state(current_time_hours, false)
+
+	_update_cloud_drift(delta)
+	_update_soft_adaptive_exposure(delta)
 
 
 func register_world_targets(corridor: Node, hill: Node, lake: Node, pier: Node = null) -> void:
@@ -196,6 +218,52 @@ func get_glitter_debug_params() -> Dictionary:
 		"sun_dir_world": _dbg_sun_dir_world,
 		"lantern_glint_intensity": _dbg_lantern_glint_intensity,
 	}
+
+
+func set_deterministic_capture_mode(enabled: bool, fixed_cloud_phase: Vector2 = Vector2(1.25, 0.65)) -> void:
+	deterministic_capture_mode = enabled
+	deterministic_cloud_phase = fixed_cloud_phase
+	if enabled:
+		_current_exposure_ev = 0.0
+		_target_exposure_ev = 0.0
+		_last_glare_stimulus = 0.0
+		_last_shade_stimulus = 0.0
+		_last_ang_speed = 0.0
+		_has_last_cam_fwd = false
+		_cloud_phase = fixed_cloud_phase
+		if _env != null:
+			_env.tonemap_exposure = _base_exposure
+			if _env.sky != null:
+				_env.sky.process_mode = Sky.PROCESS_MODE_REALTIME
+		if _blend_sky_mat != null:
+			_blend_sky_mat.set_shader_parameter("cloud_offset", _cloud_phase)
+	else:
+		_has_last_cam_fwd = false
+		if _env != null and _env.sky != null:
+			_env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+
+
+func get_adaptive_exposure_debug() -> Dictionary:
+	return {
+		"enabled": adaptive_exposure_enabled,
+		"deterministic_capture_mode": deterministic_capture_mode,
+		"base_exposure": _base_exposure,
+		"final_exposure": _env.tonemap_exposure if _env != null else _base_exposure,
+		"ev_offset": _current_exposure_ev,
+		"target_ev": _target_exposure_ev,
+		"glare_stimulus": _last_glare_stimulus,
+		"shade_stimulus": _last_shade_stimulus,
+		"ang_speed": _last_ang_speed,
+		"cloud_phase": _cloud_phase,
+		"blend_weight": _last_blend_weight,
+		"ambient_sky_contribution": _env.ambient_light_sky_contribution if _env != null else 0.0,
+		"sky_mode": _active_sky_mode,
+	}
+
+
+func step_atmosphere_for_verify(delta: float) -> void:
+	_update_cloud_drift(delta)
+	_update_soft_adaptive_exposure(delta)
 
 
 func refresh_hdri_assets() -> int:
@@ -331,6 +399,8 @@ func _resolve_world_targets() -> void:
 		_marble_boat_pier = root.get_node_or_null("MarbleBoatPier")
 		if _marble_boat_pier == null:
 			_marble_boat_pier = _find_node_with_method(root, "set_night_lighting", _longevity_hill)
+	if _walker == null:
+		_walker = root.get_node_or_null("PlayerWalker")
 
 
 func _find_node_with_method(node: Node, method_name: String, exclude_node: Node = null) -> Node:
@@ -368,12 +438,19 @@ func _ensure_environment_setup() -> void:
 		_sky_mat = ProceduralSkyMaterial.new()
 		sky.sky_material = _sky_mat
 
-	_pano_sky_mat = PanoramaSkyMaterial.new()
-	_pano_sky_mat.filter = true
+	sky.process_mode = Sky.PROCESS_MODE_REALTIME if deterministic_capture_mode else Sky.PROCESS_MODE_INCREMENTAL
+
+	if ResourceLoader.exists(WINTER_BLEND_SKY_SHADER_PATH):
+		var sky_shader := ResourceLoader.load(WINTER_BLEND_SKY_SHADER_PATH) as Shader
+		if sky_shader != null:
+			_blend_sky_mat = ShaderMaterial.new()
+			_blend_sky_mat.shader = sky_shader
+			_blend_sky_mat.set_shader_parameter("cloud_offset", _cloud_phase)
 
 	# AgX filmic tonemapping (4 = TONE_MAPPER_AGX in Godot 4.3+)
 	_env.tonemap_mode = Environment.TONE_MAPPER_AGX
-	_env.tonemap_exposure = 0.92
+	_base_exposure = 0.92
+	_env.tonemap_exposure = _base_exposure
 	_env.tonemap_white = 6.0
 
 	# Ambient light balanced from sky
@@ -463,6 +540,7 @@ func _init_presets() -> void:
 			"ground_horizon": Color(0.60, 0.65, 0.72),
 			"sky_energy": 1.05,
 			"hdri_energy": 0.82,
+			"pano_yaw": 0.0,
 			"sun_angle_max": 30.0,
 			"ambient_color": Color(0.32, 0.44, 0.64),
 			"ambient_energy": 0.24,
@@ -488,6 +566,11 @@ func _init_presets() -> void:
 			"night_lighting": 0.0,
 			"lake_sun_tint": Color(0.92, 0.90, 0.88),
 			"lake_night_factor": 0.0,
+			"cloud_coverage": 0.42,
+			"cloud_opacity": 0.30,
+			"cloud_lit_color": Color(1.0, 0.90, 0.78),
+			"cloud_shadow_color": Color(0.46, 0.54, 0.68),
+			"cloud_sun_scatter": 0.45,
 		},
 		# 1: 17:45 蓝调飘雪 — Ref 04.jpeg (cold Prussian blue dusk, clear distant silhouette & drifting snow)
 		{
@@ -504,6 +587,7 @@ func _init_presets() -> void:
 			"ground_horizon": Color(0.62, 0.69, 0.79),
 			"sky_energy": 0.92,
 			"hdri_energy": 0.45,
+			"pano_yaw": 0.12,
 			"sun_angle_max": 34.0,
 			"ambient_color": Color(0.44, 0.58, 0.80),
 			"ambient_energy": 0.44,
@@ -529,6 +613,11 @@ func _init_presets() -> void:
 			"night_lighting": 0.34,
 			"lake_sun_tint": Color(0.68, 0.78, 0.93),
 			"lake_night_factor": 0.45,
+			"cloud_coverage": 0.52,
+			"cloud_opacity": 0.18,
+			"cloud_lit_color": Color(0.76, 0.83, 0.94),
+			"cloud_shadow_color": Color(0.30, 0.40, 0.56),
+			"cloud_sun_scatter": 0.22,
 		},
 		# 2: 19:41 雪夜亮灯 — Ref 07_night_foxiangge.jpeg (deep luminous Prussian winter night & soft golden bloom)
 		{
@@ -545,6 +634,7 @@ func _init_presets() -> void:
 			"ground_horizon": Color(0.16, 0.24, 0.38),
 			"sky_energy": 0.72,
 			"hdri_energy": 0.26,
+			"pano_yaw": 0.28,
 			"sun_angle_max": 18.0,
 			"ambient_color": Color(0.30, 0.44, 0.70),
 			"ambient_energy": 0.42,
@@ -570,6 +660,11 @@ func _init_presets() -> void:
 			"night_lighting": 1.0,
 			"lake_sun_tint": Color(0.36, 0.50, 0.74),
 			"lake_night_factor": 1.0,
+			"cloud_coverage": 0.34,
+			"cloud_opacity": 0.14,
+			"cloud_lit_color": Color(0.10, 0.17, 0.30),
+			"cloud_shadow_color": Color(0.032, 0.062, 0.130),
+			"cloud_sun_scatter": 0.06,
 		},
 	]
 
@@ -624,6 +719,11 @@ func _lerp_preset(a: Dictionary, b: Dictionary, t: float) -> Dictionary:
 		"night_lighting": lerpf(float(a["night_lighting"]), float(b["night_lighting"]), t),
 		"lake_sun_tint": (a["lake_sun_tint"] as Color).lerp(b["lake_sun_tint"] as Color, t),
 		"lake_night_factor": lerpf(float(a["lake_night_factor"]), float(b["lake_night_factor"]), t),
+		"cloud_coverage": lerpf(float(a["cloud_coverage"]), float(b["cloud_coverage"]), t),
+		"cloud_opacity": lerpf(float(a["cloud_opacity"]), float(b["cloud_opacity"]), t),
+		"cloud_lit_color": (a["cloud_lit_color"] as Color).lerp(b["cloud_lit_color"] as Color, t),
+		"cloud_shadow_color": (a["cloud_shadow_color"] as Color).lerp(b["cloud_shadow_color"] as Color, t),
+		"cloud_sun_scatter": lerpf(float(a["cloud_sun_scatter"]), float(b["cloud_sun_scatter"]), t),
 	}
 
 
@@ -656,7 +756,7 @@ func _apply_time_state(hours: float, force_emit: bool) -> void:
 	RenderingServer.global_shader_parameter_set("lantern_glint_tint", Vector3(1.0, 0.78, 0.40))
 	RenderingServer.global_shader_parameter_set("lantern_glint_intensity", _dbg_lantern_glint_intensity)
 
-	# 2. Sky Material (optional winter HDRI PanoramaSkyMaterial with seamless ProceduralSkyMaterial fallback)
+	# 2. Sky Material (dual-HDRI crossfade shader + lightweight drifting high clouds, ProceduralSkyMaterial fallback)
 	if _sky_mat != null:
 		_sky_mat.sky_top_color = st["sky_top"]
 		_sky_mat.sky_horizon_color = st["sky_horizon"]
@@ -666,28 +766,87 @@ func _apply_time_state(hours: float, force_emit: bool) -> void:
 		_sky_mat.sky_energy_multiplier = float(st["sky_energy"])
 		_sky_mat.sun_angle_max = float(st["sun_angle_max"])
 
-	var sky_slot := 0 if hours < 17.15 else (1 if hours < 18.65 else 2)
-	var using_pano := false
+	var slot_a := 0
+	var slot_b := 1
+	var blend_w := 0.0
+	if hours <= PRESET_HOURS[0]:
+		slot_a = 0
+		slot_b = 1
+		blend_w = 0.0
+	elif hours <= PRESET_HOURS[1]:
+		slot_a = 0
+		slot_b = 1
+		blend_w = smoothstep(0.0, 1.0, clampf((hours - PRESET_HOURS[0]) / (PRESET_HOURS[1] - PRESET_HOURS[0]), 0.0, 1.0))
+	elif hours <= PRESET_HOURS[2]:
+		slot_a = 1
+		slot_b = 2
+		blend_w = smoothstep(0.0, 1.0, clampf((hours - PRESET_HOURS[1]) / (PRESET_HOURS[2] - PRESET_HOURS[1]), 0.0, 1.0))
+	else:
+		slot_a = 1
+		slot_b = 2
+		blend_w = 1.0
+
+	_last_blend_weight = blend_w
+	var tex_a := _hdri_slots[slot_a]
+	var tex_b := _hdri_slots[slot_b]
+	var use_a := 1.0 if (use_hdri_sky and tex_a != null) else 0.0
+	var use_b := 1.0 if (use_hdri_sky and tex_b != null) else 0.0
+	var pano_weight := lerpf(use_a, use_b, blend_w)
+
 	if _env != null and _env.sky != null:
-		if use_hdri_sky and _pano_sky_mat != null and _hdri_slots[sky_slot] != null:
-			if _pano_sky_mat.panorama != _hdri_slots[sky_slot]:
-				_pano_sky_mat.panorama = _hdri_slots[sky_slot]
-			_pano_sky_mat.energy_multiplier = float(st["hdri_energy"])
-			if _env.sky.sky_material != _pano_sky_mat:
-				_env.sky.sky_material = _pano_sky_mat
-			_active_sky_mode = "panorama:%s" % _hdri_names[sky_slot]
-			using_pano = true
+		if use_hdri_sky and _blend_sky_mat != null and (tex_a != null or tex_b != null):
+			if tex_a != null:
+				_blend_sky_mat.set_shader_parameter("panorama_a", tex_a)
+			if tex_b != null:
+				_blend_sky_mat.set_shader_parameter("panorama_b", tex_b)
+			_blend_sky_mat.set_shader_parameter("use_pano_a", use_a)
+			_blend_sky_mat.set_shader_parameter("use_pano_b", use_b)
+			_blend_sky_mat.set_shader_parameter("blend_weight", blend_w)
+			_blend_sky_mat.set_shader_parameter("energy_a", float(_presets[slot_a]["hdri_energy"]))
+			_blend_sky_mat.set_shader_parameter("energy_b", float(_presets[slot_b]["hdri_energy"]))
+			_blend_sky_mat.set_shader_parameter("pano_yaw_a", float(_presets[slot_a]["pano_yaw"]))
+			_blend_sky_mat.set_shader_parameter("pano_yaw_b", float(_presets[slot_b]["pano_yaw"]))
+			_blend_sky_mat.set_shader_parameter("sky_top_color", st["sky_top"])
+			_blend_sky_mat.set_shader_parameter("sky_horizon_color", st["sky_horizon"])
+			_blend_sky_mat.set_shader_parameter("sky_curve", float(st["sky_curve"]))
+			_blend_sky_mat.set_shader_parameter("ground_bottom_color", st["ground_bottom"])
+			_blend_sky_mat.set_shader_parameter("ground_horizon_color", st["ground_horizon"])
+			_blend_sky_mat.set_shader_parameter("sky_energy", float(st["sky_energy"]))
+			_blend_sky_mat.set_shader_parameter("sun_dir", sky_dir)
+			var eff_cloud_phase := _cloud_phase
+			if deterministic_capture_mode:
+				var p_idx := _nearest_preset_index(hours)
+				eff_cloud_phase = deterministic_cloud_phase + Vector2(0.85, 0.45) * float(p_idx)
+				_cloud_phase = eff_cloud_phase
+			_blend_sky_mat.set_shader_parameter("cloud_offset", eff_cloud_phase)
+			_blend_sky_mat.set_shader_parameter("cloud_coverage", float(st["cloud_coverage"]))
+			_blend_sky_mat.set_shader_parameter("cloud_opacity", float(st["cloud_opacity"]))
+			_blend_sky_mat.set_shader_parameter("cloud_lit_color", st["cloud_lit_color"])
+			_blend_sky_mat.set_shader_parameter("cloud_shadow_color", st["cloud_shadow_color"])
+			_blend_sky_mat.set_shader_parameter("cloud_sun_scatter", float(st["cloud_sun_scatter"]))
+			if _env.sky.sky_material != _blend_sky_mat:
+				_env.sky.sky_material = _blend_sky_mat
+			if blend_w <= 0.001:
+				_active_sky_mode = "panorama:%s" % _hdri_names[slot_a] if use_a > 0.5 else "procedural"
+			elif blend_w >= 0.999:
+				_active_sky_mode = "panorama:%s" % _hdri_names[slot_b] if use_b > 0.5 else "procedural"
+			else:
+				var na := _hdri_names[slot_a] if use_a > 0.5 else "procedural"
+				var nb := _hdri_names[slot_b] if use_b > 0.5 else "procedural"
+				_active_sky_mode = "panorama_blend:%s+%s(%.2f)" % [na, nb, blend_w]
 		else:
 			if _env.sky.sky_material != _sky_mat:
 				_env.sky.sky_material = _sky_mat
 			_active_sky_mode = "procedural"
+			pano_weight = 0.0
 
 	# 3. Environment (Ambient, Fog, Volumetric Fog, Glow, Exposure)
+	_base_exposure = float(st["exposure"])
 	if _env != null:
 		_env.ambient_light_color = st["ambient_color"]
 		_env.ambient_light_energy = float(st["ambient_energy"])
 		var sky_contrib := float(st["ambient_sky_contrib"])
-		_env.ambient_light_sky_contribution = sky_contrib * (0.58 if using_pano else 1.0)
+		_env.ambient_light_sky_contribution = sky_contrib * lerpf(1.0, 0.58, pano_weight)
 
 		_env.fog_light_color = st["fog_color"]
 		_env.fog_density = float(st["fog_density"])
@@ -704,7 +863,12 @@ func _apply_time_state(hours: float, force_emit: bool) -> void:
 		_env.glow_strength = float(st["glow_strength"])
 		_env.glow_bloom = float(st["glow_bloom"])
 		_env.glow_hdr_threshold = float(st["glow_threshold"])
-		_env.tonemap_exposure = float(st["exposure"])
+		if deterministic_capture_mode or not adaptive_exposure_enabled:
+			_current_exposure_ev = 0.0
+			_target_exposure_ev = 0.0
+			_env.tonemap_exposure = _base_exposure
+		else:
+			_env.tonemap_exposure = _base_exposure * pow(2.0, _current_exposure_ev)
 
 	# 4. Dual-layer Snow Weather
 	var snow_lvl := float(st["snow_intensity"])
@@ -771,3 +935,95 @@ func _format_clock(hours: float) -> String:
 	var hh := (total_mins / 60) % 24
 	var mm := total_mins % 60
 	return "%02d:%02d" % [hh, mm]
+
+
+func _update_cloud_drift(delta: float) -> void:
+	if _blend_sky_mat == null:
+		return
+	if deterministic_capture_mode:
+		var p_idx := _nearest_preset_index(current_time_hours)
+		_cloud_phase = deterministic_cloud_phase + Vector2(0.85, 0.45) * float(p_idx)
+	else:
+		_cloud_phase += Vector2(lake_wind.x, lake_wind.z) * (cloud_drift_speed * maxf(delta, 0.0))
+	_blend_sky_mat.set_shader_parameter("cloud_offset", _cloud_phase)
+
+
+func _update_soft_adaptive_exposure(delta: float) -> void:
+	if _env == null:
+		return
+	if deterministic_capture_mode or not adaptive_exposure_enabled:
+		_current_exposure_ev = 0.0
+		_target_exposure_ev = 0.0
+		_last_glare_stimulus = 0.0
+		_last_shade_stimulus = 0.0
+		_last_ang_speed = 0.0
+		_env.tonemap_exposure = _base_exposure
+		return
+
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	if cam == null:
+		_env.tonemap_exposure = _base_exposure * pow(2.0, _current_exposure_ev)
+		return
+
+	var cam_fwd := (-cam.global_basis.z).normalized()
+	var cam_pos := cam.global_position
+	var safe_dt := maxf(delta, 0.001)
+
+	var ang_speed := 0.0
+	if _has_last_cam_fwd:
+		var step_angle := _last_cam_fwd.angle_to(cam_fwd)
+		# Ignore instantaneous camera cuts (e.g. 1P/3P/PhotoMode swap) for angular-velocity damping.
+		if step_angle < 0.9:
+			ang_speed = step_angle / safe_dt
+	_last_cam_fwd = cam_fwd
+	_has_last_cam_fwd = true
+	_last_ang_speed = ang_speed
+
+	var st := _sample_state_at_hours(current_time_hours)
+	var sun_dir := (st["sun_dir_sky"] as Vector3).normalized()
+	var sun_energy := float(st["sun_energy"])
+	var night_lvl := clampf(float(st["night_lighting"]), 0.0, 1.0)
+	var day_sun_weight := clampf((1.0 - night_lvl) * clampf((sun_energy - 0.5) / 1.55, 0.0, 1.0), 0.0, 1.0)
+
+	# Detect sheltered roof state (corridor/pavilion) via player state or camera position fallback.
+	var sheltered := false
+	var cam_under_corridor := absf(cam_pos.x) < 2.25 and cam_pos.z >= -52.5 and cam_pos.z <= 4.5
+	var cam_under_pavilion := absf(cam_pos.x) < 3.15 and cam_pos.z >= -58.5 and cam_pos.z <= -52.0
+	if cam_under_corridor or cam_under_pavilion:
+		sheltered = true
+	elif _walker != null and is_instance_valid(_walker) and "is_sheltered" in _walker:
+		if bool(_walker.get("is_sheltered")):
+			var w3 := _walker as Node3D
+			if w3 == null or w3.global_position.distance_to(cam_pos) < 6.0:
+				sheltered = true
+
+	# Direct sunset glare & low-angle ice specular reflection glare (suppressed at night and under eaves).
+	var direct_glare := smoothstep(0.45, 0.94, cam_fwd.dot(sun_dir))
+	var refl_look := Vector3(sun_dir.x, -sun_dir.y, sun_dir.z).normalized()
+	var ice_glare := smoothstep(0.62, 0.96, cam_fwd.dot(refl_look)) * 0.85
+	var shelter_glare_scale := 0.25 if sheltered else 1.0
+	var glare_stimulus := clampf(maxf(direct_glare, ice_glare) * day_sun_weight * shelter_glare_scale, 0.0, 1.0)
+
+	# Gentle shade lift inside corridor/pavilion or looking into backlit shadows (muted at night).
+	var roof_shade := 0.82 if sheltered else 0.0
+	var backlight_shade := smoothstep(0.35, 0.88, -cam_fwd.dot(sun_dir)) * 0.35
+	var night_shade_scale := lerpf(1.0, 0.20, night_lvl)
+	var shade_stimulus := clampf(maxf(roof_shade, backlight_shade) * night_shade_scale, 0.0, 1.0)
+
+	_last_glare_stimulus = glare_stimulus
+	_last_shade_stimulus = shade_stimulus
+
+	var max_ev := clampf(adaptive_exposure_max_ev, 0.0, 0.25)
+	_target_exposure_ev = clampf((shade_stimulus - glare_stimulus) * max_ev, -max_ev, max_ev)
+
+	var tau := exposure_adapt_darken_tau if _target_exposure_ev < _current_exposure_ev else exposure_adapt_brighten_tau
+	tau = maxf(tau, 0.25)
+	var rate_scale := 1.0
+	var skating_air := _walker != null and is_instance_valid(_walker) and _walker.has_method("is_skating_air") and bool(_walker.call("is_skating_air"))
+	if ang_speed > 1.8 or skating_air:
+		rate_scale = 0.15
+
+	var w := 1.0 - exp(-safe_dt * rate_scale / tau)
+	_current_exposure_ev = clampf(lerpf(_current_exposure_ev, _target_exposure_ev, w), -max_ev, max_ev)
+	_env.tonemap_exposure = _base_exposure * pow(2.0, _current_exposure_ev)

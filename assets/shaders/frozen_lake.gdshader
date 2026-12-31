@@ -382,10 +382,11 @@ void fragment() {
 	vec3 h_sun = normalize(view_dir_w + normalize(sun_dir_world));
 	vec3 to_lamp = local_lamp_pos - v_world_pos;
 	float lamp_dist = length(to_lamp);
+	vec3 to_lamp_dir = to_lamp / max(lamp_dist, 0.001);
 	float lamp_w = clamp(local_lamp_energy / (1.0 + lamp_dist * lamp_dist * 0.018), 0.0, 1.0);
-	vec3 waterfront_dir = normalize(waterfront_glow_origin - v_world_pos + vec3(0.0, 6.0, 0.0));
-	vec3 lamp_dir = normalize(mix(waterfront_dir, to_lamp / max(lamp_dist, 0.001), lamp_w));
-	vec3 h_lamp = normalize(view_dir_w + lamp_dir);
+	float lamp_near = smoothstep(0.08, 0.42, lamp_w) * smoothstep(0.05, 0.35, to_lamp_dir.y);
+	float lamp_range_att = 1.0 / (1.0 + lamp_dist * lamp_dist * 0.055);
+	vec3 h_lamp = normalize(view_dir_w + to_lamp_dir);
 
 	float sun_sp = 0.0;
 	float lamp_sp = 0.0;
@@ -408,17 +409,19 @@ void fragment() {
 					vec3 facet = normalize(vec3(cos(a) * tilt, 1.0, sin(a) * tilt));
 					float ow = ((oct == 0) ? 1.0 : 0.78) * nyq * pinpoint;
 					sun_sp += pow(max(dot(facet, h_sun), 0.0), 22.0) * ow;
-					lamp_sp += pow(max(dot(facet, h_lamp), 0.0), 18.0) * ow;
+					if (lamp_near > 0.005) {
+						lamp_sp += pow(max(dot(facet, h_lamp), 0.0), 18.0) * ow;
+					}
 				}
 			}
 		}
 	}
 	float glint_mask = (snow_mask * 0.92 + frost_halo * 0.35) * dist_fade * snow_glint_strength * 1.4;
-	float day_glint = sun_sp * glint_mask * (1.0 - night_factor * 0.65);
-	float warm_glint = lamp_sp * glint_mask * lantern_glint_intensity * (0.50 + 0.90 * lamp_w);
-	surface_albedo += mix(vec3(0.95, 0.98, 1.0), sun_color_world, 0.25) * day_glint * 1.45;
-	surface_albedo += lantern_glint_tint * warm_glint * 1.35;
-	vec3 warm_glint_em = lantern_glint_tint * warm_glint * 2.1 + vec3(0.95, 0.98, 1.0) * day_glint * 1.15;
+	float day_glint = sun_sp * glint_mask * (1.0 - night_factor * 0.80);
+	float warm_glint = lamp_sp * glint_mask * lantern_glint_intensity * lamp_near * lamp_range_att * 1.15;
+	surface_albedo += mix(vec3(0.95, 0.98, 1.0), sun_color_world, 0.25) * day_glint * 0.85;
+	surface_albedo += lantern_glint_tint * warm_glint * 0.90;
+	vec3 warm_glint_em = lantern_glint_tint * warm_glint * 0.55;
 
 	// Painterly warm golden-champagne night reflections concentrated strictly on glossy exposed ice
 	// below the illuminated Longevity Hill waterfront, Foxiangge, and 17-Arch Bridge (ref 07_night_foxiangge.jpeg)
@@ -426,6 +429,7 @@ void fragment() {
 	vec3 night_shimmer = vec3(0.0);
 	if (night_smooth > 0.001 && glossy_ice > 0.005) {
 		vec2 cam_fwd_xz = normalize(-view_dir_w.xz + vec2(0.0001));
+		vec2 cam_right_xz = vec2(-cam_fwd_xz.y, cam_fwd_xz.x);
 		vec2 shore_right = vec2(0.847, 0.531);
 		vec2 shore_front = vec2(-0.531, 0.847);
 
@@ -433,26 +437,30 @@ void fragment() {
 		vec2 to_shore = waterfront_glow_origin.xz - wp;
 		float shore_dist = length(to_shore);
 		vec2 shore_dir = to_shore / max(shore_dist, 0.001);
-		float align_shore = pow(max(dot(cam_fwd_xz, shore_dir), 0.0), 9.0);
+		float align_shore = pow(max(dot(cam_fwd_xz, shore_dir), 0.0), 7.0);
 
 		float lateral = abs(dot(wp - waterfront_glow_origin.xz, shore_right));
-		float in_front_of_shore = smoothstep(-6.0, 18.0, dot(wp - waterfront_glow_origin.xz, shore_front));
-		float corridor_band = exp(-(lateral * lateral) / (68.0 * 68.0));
-		float range_falloff = smoothstep(265.0, 42.0, shore_dist) * smoothstep(4.0, 22.0, shore_dist);
+		float in_front_of_shore = smoothstep(-6.0, 22.0, dot(wp - waterfront_glow_origin.xz, shore_front));
+		float corridor_band = exp(-(lateral * lateral) / (76.0 * 76.0));
+		float range_falloff = smoothstep(275.0, 46.0, shore_dist) * smoothstep(4.0, 26.0, shore_dist);
 
 		// Soft secondary warm glint right in front of the 17-Arch Bridge vaults
 		vec2 to_bridge = bridge_glow_origin.xz - wp;
 		float bridge_dist = length(to_bridge);
 		vec2 bridge_dir = to_bridge / max(bridge_dist, 0.001);
-		float align_bridge = pow(max(dot(cam_fwd_xz, bridge_dir), 0.0), 10.0);
-		float bridge_band = exp(-(bridge_dist * bridge_dist) / (62.0 * 62.0)) * smoothstep(4.0, 14.0, bridge_dist);
+		float align_bridge = pow(max(dot(cam_fwd_xz, bridge_dir), 0.0), 8.0);
+		float bridge_band = exp(-(bridge_dist * bridge_dist) / (70.0 * 70.0)) * smoothstep(4.0, 18.0, bridge_dist);
 
-		// Horizontal water-ice specular ripple streaks (zero diagonal warp so bridge reflections stay painterly!)
-		float ripple_streaks = smoothstep(0.24, 0.80, fbm2(vec2(wp.x * 0.045, wp.y * 0.38)));
-		float primary_lobe = (0.05 + 0.95 * align_shore) * corridor_band * range_falloff * in_front_of_shore;
-		float secondary_lobe = align_bridge * bridge_band * 0.55;
-		float shimmer_mask = glossy_ice * (0.22 + 0.78 * fresnel) * clamp(primary_lobe + secondary_lobe, 0.0, 1.0) * ripple_streaks;
-		shimmer_mask *= (1.0 - crack_mask * 0.52);
+		// View-aligned vertical shimmer columns broken organically by ice roughness & fractures
+		float u_across = dot(wp, cam_right_xz);
+		float u_along = dot(wp, cam_fwd_xz);
+		float col_breakup = fbm2(vec2(u_across * 0.18, u_along * 0.032) + warp_a * 0.55);
+		float fine_shimmer = fbm2(vec2(u_across * 0.52, u_along * 0.11) + warp_b * 0.35);
+		float ripple_streaks = smoothstep(0.22, 0.78, col_breakup * 0.65 + fine_shimmer * 0.35);
+		float primary_lobe = (0.08 + 0.92 * align_shore) * corridor_band * range_falloff * in_front_of_shore;
+		float secondary_lobe = align_bridge * bridge_band * 0.52;
+		float shimmer_mask = glossy_ice * (0.24 + 0.76 * fresnel) * clamp(primary_lobe + secondary_lobe, 0.0, 1.0) * ripple_streaks;
+		shimmer_mask *= mix(0.65, 1.15, ice_rough_map) * (1.0 - crack_mask * 0.55);
 
 		// Subtle golden-white core highlight inside brightest reflection streaks
 		vec3 refl_hue = mix(waterfront_glow_color, vec3(1.0, 0.88, 0.64), clamp(shimmer_mask * 1.4, 0.0, 0.65));

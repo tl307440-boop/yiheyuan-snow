@@ -86,9 +86,12 @@ func set_night_lighting(level: float) -> void:
 			gm.emission_energy_multiplier = lerpf(0.0, 2.2, t)
 			gm.albedo_color = Color(0.04, 0.06, 0.09).lerp(Color(0.92, 0.70, 0.36), t * 0.72)
 
-	for stand in _pier_lamp_stands:
-		if stand != null and is_instance_valid(stand) and stand.has_method("set_lit"):
-			stand.call("set_lit", t > 0.25, 0.0)
+	# LandmarkLampStand is not a @tool script, so in the editor it is a placeholder
+	# instance: has_method("set_lit") is true but the call itself fails.
+	if not Engine.is_editor_hint():
+		for stand in _pier_lamp_stands:
+			if stand != null and is_instance_valid(stand) and stand.has_method("set_lit"):
+				stand.call("set_lit", t > 0.25, 0.0)
 	for pl in _pier_lamp_lights:
 		if pl != null and is_instance_valid(pl):
 			pl.visible = t > 0.05

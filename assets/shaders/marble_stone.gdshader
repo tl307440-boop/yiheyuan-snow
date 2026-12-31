@@ -245,16 +245,25 @@ void fragment() {
 
 	vec3 final_albedo = mix(stone, shaded_snow, snow_mask);
 	final_albedo += vec3(0.95, 0.98, 1.0) * glint * 0.55;
-	float crest = grind_wear * smoothstep(grind_top_y - 0.14, grind_top_y - 0.008, v_world_pos.y) * smoothstep(0.28, 0.82, wn.y);
+	float top_band = smoothstep(grind_top_y - 0.14, grind_top_y - 0.008, v_world_pos.y)
+		* (1.0 - smoothstep(grind_top_y + 0.05, grind_top_y + 0.18, v_world_pos.y));
+	float crest = grind_wear * top_band * smoothstep(0.28, 0.82, wn.y);
 	float along = v_world_pos.z;
 	float across = v_world_pos.x;
+	bool on_ice_rail = false;
 	if (abs(v_world_pos.z + 68.78) < 1.6) {
 		along = v_world_pos.x;
 		across = v_world_pos.z + 68.78;
-	} else if (abs(v_world_pos.x - 13.02) < 0.85) {
+		on_ice_rail = true;
+	} else if (v_world_pos.z < 0.0 && abs(v_world_pos.x - 13.02) < 0.85) {
 		across = v_world_pos.x - 13.02;
-	} else if (abs(v_world_pos.x - 9.52) < 0.85) {
+		on_ice_rail = true;
+	} else if (v_world_pos.z < 0.0 && abs(v_world_pos.x - 9.52) < 0.85) {
 		across = v_world_pos.x - 9.52;
+		on_ice_rail = true;
+	}
+	if (!on_ice_rail) {
+		crest = 0.0;
 	}
 	float scrape = fbm3(vec3(along * 7.4, v_world_pos.y * 2.2, across * 3.6));
 	float track_l = abs(across + 0.024);

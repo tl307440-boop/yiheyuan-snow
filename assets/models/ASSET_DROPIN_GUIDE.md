@@ -41,5 +41,5 @@
 4. **刷新导入**：
    - 放入新 `.glb` 后，打开 Godot 编辑器或执行一次命令刷新资源导入缓存：
      ```powershell
-     & "D:\godot\Godot_v4.7.2-stable_win64_console.exe" --path "D:\godot\颐和园" --headless --import --quit
+     & "D:\godot\Godot_v4.8-stable_win64_console.exe" --path "D:\godot\颐和园" --headless --import --quit
      ```

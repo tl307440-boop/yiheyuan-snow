@@ -183,6 +183,13 @@ func _wire_subsystems() -> void:
 	# 6. P2 Healing Tour Loop (PentatonicTrack, TourLightingManager, SkyLanternSpawner)
 	if pentatonic_track != null and pentatonic_track.has_method("bind_walker"):
 		pentatonic_track.call("bind_walker", player_walker)
+	if pentatonic_track != null and pentatonic_track.has_signal("lantern_triggered") and not pentatonic_track.is_connected("lantern_triggered", _on_pentatonic_lantern_triggered):
+		pentatonic_track.connect("lantern_triggered", _on_pentatonic_lantern_triggered)
+	var ice_pg := get_node_or_null("IcePlayground")
+	if ice_pg != null and ice_pg.has_method("get_gap_manager"):
+		var gm: Node = ice_pg.call("get_gap_manager")
+		if gm != null and gm.has_method("bind_systems"):
+			gm.call("bind_systems", player_walker, minimal_hud, soundscape)
 	if sky_lanterns != null and sky_lanterns.has_method("bind_systems"):
 		sky_lanterns.call("bind_systems", atmosphere, player_walker, bench_sit, photo_mode, tour_lighting)
 	if tour_lighting != null and tour_lighting.has_method("bind_systems"):
@@ -193,6 +200,14 @@ func _wire_subsystems() -> void:
 	# 6. Refresh initial player surface ("stone" inside Long Corridor at spawn (0, 0, 0))
 	if player_walker != null:
 		player_walker.call_deferred("force_refresh_surface", true)
+
+
+func _on_pentatonic_lantern_triggered(_idx: int, note_name: String, combo_count: int, harmonic_played: bool) -> void:
+	if player_walker == null:
+		return
+	var skate := player_walker.get_node_or_null("SkateStateModule") as SkateStateModule
+	if skate != null and skate.is_skating():
+		skate.notify_pentatonic_lantern(note_name, combo_count, harmonic_played)
 
 
 func _check_cli_verify_hook() -> void:

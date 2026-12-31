@@ -5,7 +5,7 @@ description: 中国皇家园林（颐和园·雪）3D 环境美术、模块化�
 
 # 颐和园 · 雪 — 3D 审美与环境美术规范
 
-本规范融合了 `arjun988/blender-skills`（`environment-artist` / `blender-lighting-lookdev`）、本地 Blender MCP `level-design.md` / `materials.md` / `scene.md` 以及 [godot-realistic-visual](file:///d:/godot/颐和园/.agents/skills/godot-realistic-visual/SKILL.md) 的工程铁律，专门约束中式皇家古建群在 Godot 4.7.2 Forward+ 场景中的审美统一性。
+本规范融合了 `arjun988/blender-skills`（`environment-artist` / `blender-lighting-lookdev`）、本地 Blender MCP `level-design.md` / `materials.md` / `scene.md` 以及 [godot-realistic-visual](file:///d:/godot/颐和园/.agents/skills/godot-realistic-visual/SKILL.md) 的工程铁律，专门约束中式皇家古建群在 Godot 4.8 Forward+ 场景中的审美统一性。
 
 ---
 

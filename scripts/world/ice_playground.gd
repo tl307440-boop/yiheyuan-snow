@@ -3,12 +3,15 @@ extends Node3D
 
 const LAKE_ICE_Y := -1.2
 const GrindRailScript := preload("res://scripts/world/grind_rail.gd")
+const SkateGapManagerScript := preload("res://scripts/world/skate_gap_zone.gd")
 const SNOW_DIFF := "res://assets/textures/pbr/snow/snow_diff.jpg"
 const SNOW_NOR := "res://assets/textures/pbr/snow/snow_nor_gl.png"
 const SNOW_RGH := "res://assets/textures/pbr/snow/snow_rough.png"
 const GRANITE_DIFF := "res://assets/textures/pbr/granite/granite_diff.jpg"
 const GRANITE_NOR := "res://assets/textures/pbr/granite/granite_nor_gl.png"
 const GRANITE_RGH := "res://assets/textures/pbr/granite/granite_rough.png"
+
+var _gap_manager: SkateGapManagerScript = null
 
 
 func _ready() -> void:
@@ -20,11 +23,17 @@ func _ready() -> void:
 	_build_shore_snow_patches()
 	_build_open_ice_snow_drifts()
 	_build_ice_grind_rails()
+	_gap_manager = SkateGapManagerScript.new()
+	add_child(_gap_manager)
 	var flock_script := load("res://scripts/world/lake_flock.gd") as Script
 	if flock_script != null:
 		var flock := MultiMeshInstance3D.new()
 		flock.set_script(flock_script)
 		add_child(flock)
+
+
+func get_gap_manager() -> SkateGapManagerScript:
+	return _gap_manager
 
 
 func _build_play_ice_detail() -> void:
@@ -151,11 +160,14 @@ func _build_snow_kickers() -> void:
 		[Vector3(5.2, LAKE_ICE_Y, -78.5), 18.0],
 		[Vector3(-2.4, LAKE_ICE_Y, -86.0), -12.0],
 		[Vector3(12.8, LAKE_ICE_Y, -92.5), 32.0],
+		# Phase 4 unified P2-to-Rail flow kickers (both >= 3.2m clear of all PentatonicTrack lanterns)
+		[Vector3(12.0, LAKE_ICE_Y, -15.2), 60.0, "FlowKicker_NorthEntry"],
+		[Vector3(27.8, LAKE_ICE_Y, -34.4), 168.0, "FlowKicker_ArcMid"],
 	]
 	for i in range(specs.size()):
 		var spec: Array = specs[i]
 		var ramp := StaticBody3D.new()
-		ramp.name = "SnowKicker_%d" % i
+		ramp.name = String(spec[2]) if spec.size() >= 3 else ("SnowKicker_%d" % i)
 		ramp.set_meta("surface_type", "snow")
 		ramp.position = spec[0]
 		ramp.rotation_degrees = Vector3(0.0, spec[1], 0.0)

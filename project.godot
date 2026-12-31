@@ -60,16 +60,16 @@ renderer/rendering_method.mobile="forward_plus"
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
 lights_and_shadows/directional_shadow/16_bits=false
 textures/default_filters/anisotropic_filtering_level=16
-environment/ssao/half_size=false
+environment/ssao/half_size=true
 anti_aliasing/quality/msaa_3d=2
 environment/glow/upscale_mode=0
-environment/volumetric_fog/volume_size=128
-environment/volumetric_fog/volume_depth=128
+environment/volumetric_fog/volume_size=64
+environment/volumetric_fog/volume_depth=64
 environment/volumetric_fog/use_filter=true
 environment/defaults/default_clear_color=Color(0.06, 0.08, 0.12, 1)
 anti_aliasing/quality/use_taa=true
 rendering/scaling_3d/scale=1.0
-environment/ssr/roughness_quality=2
+environment/ssr/roughness_quality=1
 
 [shader_globals]
 
@@ -120,4 +120,4 @@ local_lamp_energy={
 
 [tripo_bridge]
 
-last_cleanup="2026-12-29T10:00:47"
+last_cleanup="2026-12-31T09:38:14"

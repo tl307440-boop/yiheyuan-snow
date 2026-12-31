@@ -10,8 +10,11 @@ const SNOW_SHADER_PATH := "res://assets/shaders/snow_accumulate.gdshader"
 const SNOW_DIFF_PATH := "res://assets/textures/pbr/snow/snow_diff.jpg"
 const SNOW_NOR_PATH := "res://assets/textures/pbr/snow/snow_nor_gl.png"
 const SNOW_RGH_PATH := "res://assets/textures/pbr/snow/snow_rough.png"
+const WorldGrounding := preload("res://scripts/world/world_grounding.gd")
 
 @export var initially_lit: bool = false
+@export var ground_embed: float = 0.08
+@export var add_snow_collar: bool = true
 
 var _core_mat: StandardMaterial3D
 var _omni: OmniLight3D
@@ -37,12 +40,16 @@ func _build_if_needed() -> void:
 
 	var vis := Node3D.new()
 	vis.name = "VisualRoot"
+	vis.position.y = -ground_embed
 	add_child(vis)
 
 	var model_root := _load_glb_root(MODEL_RES_PATH)
 	if model_root != null:
 		vis.add_child(model_root)
 		_apply_snow_marble_materials(model_root)
+
+	if add_snow_collar:
+		WorldGrounding.add_snow_contact_collar(self, 0.0, base_r * 1.32, 0.11, "SnowContactCollar")
 
 	# Glowing candle/core inside hollowed hexagonal marble lantern chamber
 	_core_mat = StandardMaterial3D.new()
@@ -68,7 +75,7 @@ func _build_if_needed() -> void:
 
 	_omni = OmniLight3D.new()
 	_omni.name = "LandmarkWarmLight"
-	_omni.position = Vector3(0.0, chamber_y, 0.0)
+	_omni.position = Vector3(0.0, chamber_y - ground_embed, 0.0)
 	_omni.light_color = Color(1.0, 0.76, 0.36)
 	_omni.light_energy = 0.0
 	_omni.omni_range = 9.0
@@ -87,7 +94,7 @@ func _build_if_needed() -> void:
 	cyl.radius = base_r * 1.05
 	cyl.height = total_h
 	cs.shape = cyl
-	cs.position = Vector3(0.0, total_h * 0.5, 0.0)
+	cs.position = Vector3(0.0, total_h * 0.5 - ground_embed, 0.0)
 	sb.add_child(cs)
 	add_child(sb)
 
@@ -212,6 +219,10 @@ func _load_meta() -> Dictionary:
 
 
 func _load_glb_root(res_path: String) -> Node3D:
+	if ResourceLoader.exists(res_path):
+		var pk := ResourceLoader.load(res_path) as PackedScene
+		if pk != null:
+			return pk.instantiate() as Node3D
 	var abs_p := ProjectSettings.globalize_path(res_path)
 	if FileAccess.file_exists(abs_p):
 		var doc := GLTFDocument.new()
@@ -220,8 +231,4 @@ func _load_glb_root(res_path: String) -> Node3D:
 			var n := doc.generate_scene(st) as Node3D
 			if n != null:
 				return n
-	if ResourceLoader.exists(res_path):
-		var pk := ResourceLoader.load(res_path) as PackedScene
-		if pk != null:
-			return pk.instantiate() as Node3D
 	return null

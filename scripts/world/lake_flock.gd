@@ -37,7 +37,7 @@ func _ready() -> void:
 	multimesh.use_custom_data = true
 	multimesh.mesh = _load_pigeon_mesh()
 	multimesh.instance_count = COMPANIES * EACH
-	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	gi_mode = GeometryInstance3D.GI_MODE_DISABLED
 	var first := [2, 0, 6]
 	for c in COMPANIES:

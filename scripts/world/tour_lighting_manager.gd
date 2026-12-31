@@ -16,6 +16,7 @@ signal climax_finished(skipped: bool)
 const AUDIO_DIR := "res://assets/audio/p2/"
 const STAND_PREFAB_PATH := "res://scenes/props/landmark_lamp_stand.tscn"
 const IceSurface := preload("res://scripts/world/ice_surface_query.gd")
+const WorldGrounding := preload("res://scripts/world/world_grounding.gd")
 
 const AUTO_LIGHT_RADIUS := 2.6
 const MANUAL_LIGHT_RADIUS := 3.8
@@ -125,20 +126,30 @@ func _load_wav_disk_first(res_path: String) -> AudioStream:
 
 func _build_landmarks() -> void:
 	var ice_y := IceSurface.surface_height_at(26.2, -44.0, -1.194)
+	var shoal_top_above_ice := 0.36
+	var shoal_y := ice_y + shoal_top_above_ice
+	WorldGrounding.build_grounded_stone_shoal_pad(self, Vector2(26.2, -44.0), ice_y, 2.65, shoal_top_above_ice, 4401)
+
 	var specs := [
-		["corridor_entrance", "长廊入口", Vector3(4.8, 0.0, -3.5)],
-		["stone_lion_pillar", "石狮望柱", Vector3(8.6, 0.0, -29.5)],
-		["lakeside_pavilion", "湖畔亭子", Vector3(3.6, 0.0, -55.0)],
-		["lake_bridge_head", "冰湖中心 · 十七孔桥头", Vector3(26.2, ice_y, -44.0)],
-		["foxiangge_terrace", "远眺万寿山观景台", Vector3(5.2, 0.0, -64.8)],
+		["corridor_entrance", "长廊入口", Vector3(9.42, 0.0, 1.4), AUTO_LIGHT_RADIUS, 0.08],
+		["stone_lion_pillar", "石狮望柱", Vector3(9.42, 0.0, -29.5), AUTO_LIGHT_RADIUS, 0.08],
+		["lakeside_pavilion", "湖畔亭子", Vector3(3.32, 0.0, -52.15), AUTO_LIGHT_RADIUS, 0.08],
+		["lake_bridge_head", "冰湖石矶 · 十七孔桥望台", Vector3(26.2, shoal_y, -44.0), 3.6, 0.06],
+		["foxiangge_terrace", "远眺万寿山观景台", Vector3(7.35, 0.0, -66.85), AUTO_LIGHT_RADIUS, 0.08],
 	]
 
 	var stand_prefab := ResourceLoader.load(STAND_PREFAB_PATH) as PackedScene if ResourceLoader.exists(STAND_PREFAB_PATH) else null
 	for i in range(specs.size()):
 		var sp: Array = specs[i]
+		var trig_r := float(sp[3])
+		var embed := float(sp[4])
 		var holder: Node3D
 		if stand_prefab != null:
 			holder = stand_prefab.instantiate() as Node3D
+			if "ground_embed" in holder:
+				holder.set("ground_embed", embed)
+			if "add_snow_collar" in holder:
+				holder.set("add_snow_collar", true)
 		else:
 			holder = Node3D.new()
 		holder.name = "LandmarkStand_%d_%s" % [i, String(sp[0])]
@@ -151,7 +162,7 @@ func _build_landmarks() -> void:
 		area.monitorable = false
 		var cs := CollisionShape3D.new()
 		var sph := SphereShape3D.new()
-		sph.radius = AUTO_LIGHT_RADIUS
+		sph.radius = trig_r
 		cs.shape = sph
 		cs.position = Vector3(0.0, 1.0, 0.0)
 		area.add_child(cs)
@@ -166,6 +177,7 @@ func _build_landmarks() -> void:
 			"id": String(sp[0]),
 			"title": String(sp[1]),
 			"pos": sp[2],
+			"trigger_radius": trig_r,
 			"node": holder,
 			"lit": false,
 		})
@@ -195,12 +207,12 @@ func _process(delta: float) -> void:
 	if _walker == null or _is_photo_mode_active():
 		return
 	var wp := _walker.global_position
-	var r2 := AUTO_LIGHT_RADIUS * AUTO_LIGHT_RADIUS
 	for i in range(_landmarks.size()):
 		if bool(_landmarks[i]["lit"]):
 			continue
 		var lp: Vector3 = _landmarks[i]["pos"]
-		if Vector2(wp.x - lp.x, wp.z - lp.z).length_squared() <= r2 and absf(wp.y - lp.y) < 2.2:
+		var tr := float(_landmarks[i].get("trigger_radius", AUTO_LIGHT_RADIUS))
+		if Vector2(wp.x - lp.x, wp.z - lp.z).length_squared() <= tr * tr and absf(wp.y - lp.y) < 2.6:
 			light_landmark(i)
 
 

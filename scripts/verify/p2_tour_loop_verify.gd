@@ -216,7 +216,7 @@ func _run() -> void:
 	# --- 4. Key Zero-Conflict Check (F=Indy Grab & E=Kickflip in SKATE_AIR; G/X & Photo X safe) ---
 	bench.stand_up(true)
 	await _step_frames(6)
-	var ice_spot := Vector3(24.0, IceSurface.surface_height_at(24.0, -44.0, -1.194) + 0.08, -44.0)
+	var ice_spot := Vector3(19.0, IceSurface.surface_height_at(19.0, -44.0, -1.194) + 0.08, -44.0)
 	player.global_position = ice_spot
 	skate.try_mount(true)
 	skate.heading_yaw = 0.0

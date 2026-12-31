@@ -299,8 +299,8 @@ func _build_seventeen_arch_bridge() -> void:
 
 		# Grounded ice-contact snow/slush collars hugging all 18 piers at lake ice level
 		_build_bridge_pier_ice_collars(b17_meta)
-		# Continuous walkable/skateable roadway slab & guard rails for future bridge traversal
-		_build_bridge_walkable_collider(b17_meta, half_len)
+		# Continuous walkable/skateable roadway slab & guard rails stopping cleanly at ±74m bridge ends
+		var deck_end_y := _build_bridge_walkable_collider(b17_meta, half_len)
 
 		# Subtle restrained warm deep-amber arch-vault night lights (2.2 / 3.4 / 2.2)
 		var b_xs: Array[float] = [-30.0, 0.0, 30.0]
@@ -320,7 +320,8 @@ func _build_seventeen_arch_bridge() -> void:
 			_bridge_lights.append(l)
 			_bridge_light_base_energies.append(b_es[li])
 
-		_build_bridge_end_islets(half_len, stone_mat)
+		_build_bridge_end_transitions(half_len, deck_end_y, float(b17_meta.get("deck_half_w", 3.10)), stone_mat, deck_mat)
+		_build_bridge_end_islets(half_len, deck_end_y, stone_mat)
 		return
 
 	# Compute exact positions & spans for 17 symmetric arches (i = -8 .. +8)
@@ -442,7 +443,9 @@ func _build_seventeen_arch_bridge() -> void:
 		_bridge_light_base_energies.append(light_energies[li])
 
 	# Ground both ends of the 17-Arch Bridge with snow-capped rocky shore islets, pavilion, and pines
-	_build_bridge_end_islets(half_len, stone_mat)
+	var fallback_end_y := _bridge_deck_y(-half_len, half_len)
+	_build_bridge_end_transitions(half_len, fallback_end_y, half_w - 0.5, stone_mat, deck_mat)
+	_build_bridge_end_islets(half_len, fallback_end_y, stone_mat)
 
 
 func _add_bridge_abutment(
@@ -604,7 +607,208 @@ func _build_bridge_post_multimesh(half_len: float, half_w: float, mat: Material)
 	_bridge_root.add_child(mmi)
 
 
-func _build_bridge_end_islets(half_len: float, stone_mat: Material) -> void:
+func _build_bridge_end_transitions(
+	half_len: float,
+	deck_end_y: float,
+	_deck_hw: float,
+	stone_mat: Material,
+	deck_mat: Material
+) -> void:
+	var trans_root := Node3D.new()
+	trans_root.name = "BridgeEndTransitions"
+	_bridge_root.add_child(trans_root)
+
+	var st_stone := SurfaceTool.new()
+	st_stone.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_deck := SurfaceTool.new()
+	st_deck.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var st_marble := SurfaceTool.new()
+	st_marble.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var body := StaticBody3D.new()
+	body.name = "BridgeEndTransitionCollider"
+	body.collision_layer = 1
+	body.collision_mask = 0
+	body.set_meta("surface_type", "stone")
+	trans_root.add_child(body)
+
+	var y_found := -1.80
+	var plaza_z0 := -4.60
+	var plaza_z1 := 4.60
+	var rail_h := 1.08
+	var rail_t := 0.34
+	var stair_hw := 2.50
+	var stair_z0 := plaza_z1
+	var stair_z1 := 17.80
+	var n_steps := 16
+	var curb_w := 0.36
+	var curb_h := 0.88
+
+	for side_sign in [-1.0, 1.0]:
+		var side_tag := "West" if side_sign < 0.0 else "East"
+		var x_in: float = side_sign * (half_len - 0.45)
+		var x_out: float = side_sign * (half_len + 9.20)
+		var x0 := minf(x_in, x_out)
+		var x1 := maxf(x_in, x_out)
+		var plaza_cx := 0.5 * (x0 + x1)
+		var plaza_len := x1 - x0
+		var plaza_cz := 0.5 * (plaza_z0 + plaza_z1)
+		var plaza_w := plaza_z1 - plaza_z0
+		var x_stair: float = side_sign * (half_len + 4.40)
+
+		# Solid granite bridgehead foundation rising from lake floor (-1.80) to exact deck_end_y
+		var base_h := deck_end_y - y_found
+		_append_box(st_stone, Vector3(plaza_cx, y_found + base_h * 0.5, plaza_cz), Vector3(plaza_len, base_h, plaza_w))
+		# Crisp snow-dusted marble coping lip around plaza top edge
+		_append_box(st_marble, Vector3(plaza_cx, deck_end_y - 0.10, plaza_cz), Vector3(plaza_len + 0.24, 0.20, plaza_w + 0.24))
+		# Top walkable stone deck flush at deck_end_y
+		_add_quad(
+			st_deck,
+			Vector3(x0, deck_end_y + 0.004, plaza_z1),
+			Vector3(x1, deck_end_y + 0.004, plaza_z1),
+			Vector3(x1, deck_end_y + 0.004, plaza_z0),
+			Vector3(x0, deck_end_y + 0.004, plaza_z0)
+		)
+
+		var plaza_cs := CollisionShape3D.new()
+		plaza_cs.name = "%sPlazaSlabCol" % side_tag
+		var pbox := BoxShape3D.new()
+		pbox.size = Vector3(plaza_len, base_h, plaza_w)
+		plaza_cs.shape = pbox
+		plaza_cs.position = Vector3(plaza_cx, y_found + base_h * 0.5, plaza_cz)
+		body.add_child(plaza_cs)
+
+		# Parapet walls:
+		# 1) Full -Z edge
+		var rail_segs: Array = [
+			[Vector3(plaza_cx, deck_end_y + rail_h * 0.5, plaza_z0 + rail_t * 0.5), Vector3(plaza_len, rail_h, rail_t), "NorthRail"],
+			# 2) Outer islet end wings (leave z in [-2.6, +2.6] wide open onto island!)
+			[Vector3(x_out - side_sign * rail_t * 0.5, deck_end_y + rail_h * 0.5, -3.60), Vector3(rail_t, rail_h, 2.00), "OuterWingN"],
+			[Vector3(x_out - side_sign * rail_t * 0.5, deck_end_y + rail_h * 0.5, 3.60), Vector3(rail_t, rail_h, 2.00), "OuterWingS"],
+		]
+		# 3) +Z lakeside wings flanking wide staircase opening [x_stair - (stair_hw+curb_w) .. x_stair + (stair_hw+curb_w)]
+		var open_l := x_stair - (stair_hw + curb_w * 0.6)
+		var open_r := x_stair + (stair_hw + curb_w * 0.6)
+		if open_l - x0 > 0.4:
+			rail_segs.append([Vector3(0.5 * (x0 + open_l), deck_end_y + rail_h * 0.5, plaza_z1 - rail_t * 0.5), Vector3(open_l - x0, rail_h, rail_t), "SouthWingL"])
+		if x1 - open_r > 0.4:
+			rail_segs.append([Vector3(0.5 * (open_r + x1), deck_end_y + rail_h * 0.5, plaza_z1 - rail_t * 0.5), Vector3(x1 - open_r, rail_h, rail_t), "SouthWingR"])
+
+		for rdef in rail_segs:
+			var rpos: Vector3 = rdef[0]
+			var rsz: Vector3 = rdef[1]
+			var rtag: String = String(rdef[2])
+			_append_box(st_marble, rpos, rsz)
+			_append_box(st_deck, rpos + Vector3(0.0, rsz.y * 0.5 + 0.03, 0.0), Vector3(rsz.x + 0.06, 0.06, rsz.z + 0.06))
+			var rcs := CollisionShape3D.new()
+			rcs.name = "%s_%sCol" % [side_tag, rtag]
+			var rbox := BoxShape3D.new()
+			rbox.size = rsz
+			rcs.shape = rbox
+			rcs.position = rpos
+			body.add_child(rcs)
+
+		# Corner finial posts framing plaza & stair head
+		var post_pts := [
+			Vector2(x0 + 0.22, plaza_z0 + 0.22), Vector2(x1 - 0.22, plaza_z0 + 0.22),
+			Vector2(x_out - side_sign * 0.22, -2.65), Vector2(x_out - side_sign * 0.22, 2.65),
+			Vector2(x_stair - stair_hw - curb_w * 0.5, plaza_z1 - 0.16),
+			Vector2(x_stair + stair_hw + curb_w * 0.5, plaza_z1 - 0.16),
+		]
+		for pp in post_pts:
+			_append_box(st_marble, Vector3(pp.x, deck_end_y + 0.72, pp.y), Vector3(0.42, 1.44, 0.42))
+			_append_oct_prism(st_marble, Vector3(pp.x, deck_end_y + 1.56, pp.y), 0.22, 0.10, 0.28)
+
+		# Sweeping 16-step carved stone staircase descending +Z to open lake ice (y=0.0 local)
+		var tread_d := (stair_z1 - stair_z0) / float(n_steps)
+		for si in range(n_steps):
+			var top_y := lerpf(deck_end_y, 0.06, float(si) / float(n_steps - 1))
+			var z_a := stair_z0 + tread_d * float(si)
+			var z_b := z_a + tread_d
+			var h_step := top_y - y_found
+			var cz_step := 0.5 * (z_a + z_b)
+			_append_box(st_stone, Vector3(x_stair, y_found + h_step * 0.5, cz_step), Vector3(stair_hw * 2.0, h_step, tread_d + 0.04))
+			_add_quad(
+				st_deck,
+				Vector3(x_stair - stair_hw, top_y + 0.004, z_b),
+				Vector3(x_stair + stair_hw, top_y + 0.004, z_b),
+				Vector3(x_stair + stair_hw, top_y + 0.004, z_a),
+				Vector3(x_stair - stair_hw, top_y + 0.004, z_a)
+			)
+
+		# Continuous walkable smooth stair ramp collider flush with tread noses
+		var stair_cs := CollisionShape3D.new()
+		stair_cs.name = "%sStairRampCol" % side_tag
+		var convex := ConvexPolygonShape3D.new()
+		convex.points = PackedVector3Array([
+			Vector3(x_stair - stair_hw, deck_end_y, stair_z0 - 0.15),
+			Vector3(x_stair + stair_hw, deck_end_y, stair_z0 - 0.15),
+			Vector3(x_stair - stair_hw, 0.0, stair_z1),
+			Vector3(x_stair + stair_hw, 0.0, stair_z1),
+			Vector3(x_stair - stair_hw, y_found, stair_z0 - 0.15),
+			Vector3(x_stair + stair_hw, y_found, stair_z0 - 0.15),
+			Vector3(x_stair - stair_hw, y_found, stair_z1),
+			Vector3(x_stair + stair_hw, y_found, stair_z1),
+		])
+		stair_cs.shape = convex
+		body.add_child(stair_cs)
+
+		# Twin sloped carved marble cheek-walls & grounded bottom newel posts on lake ice
+		var run_z := stair_z1 - stair_z0
+		var slope_len := sqrt(run_z * run_z + deck_end_y * deck_end_y) + 0.30
+		var slope_ang := atan2(deck_end_y, run_z)
+		var curb_z_mid := 0.5 * (stair_z0 + stair_z1)
+		var curb_y_mid := 0.5 * deck_end_y
+		for lr in [-1.0, 1.0]:
+			var cx_c: float = x_stair + lr * (stair_hw + curb_w * 0.5)
+			# Solid stepped wedge curtain wall beneath cheek curb down to y_found
+			for ws in range(4):
+				var f0 := float(ws) / 4.0
+				var f1 := float(ws + 1) / 4.0
+				var zw0 := lerpf(stair_z0, stair_z1, f0)
+				var zw1 := lerpf(stair_z0, stair_z1, f1)
+				var yw_top := lerpf(deck_end_y, 0.12, 0.5 * (f0 + f1)) + curb_h * 0.45
+				var hw_h := yw_top - y_found
+				_append_box(st_marble, Vector3(cx_c, y_found + hw_h * 0.5, 0.5 * (zw0 + zw1)), Vector3(curb_w, hw_h, (zw1 - zw0) + 0.06))
+
+			# Bottom newel post seated solidly below ice
+			_append_box(st_marble, Vector3(cx_c, 0.42, stair_z1 + 0.18), Vector3(0.46, 1.56, 0.46))
+			_append_oct_prism(st_marble, Vector3(cx_c, 1.32, stair_z1 + 0.18), 0.24, 0.10, 0.28)
+
+			# Sloped cheek rail collider
+			var c_cs := CollisionShape3D.new()
+			c_cs.name = "%sStairCurb_%sCol" % [side_tag, "R" if lr > 0.0 else "L"]
+			var cbox := BoxShape3D.new()
+			cbox.size = Vector3(curb_w + 0.06, curb_h + 0.45, slope_len)
+			c_cs.shape = cbox
+			c_cs.position = Vector3(cx_c, curb_y_mid + curb_h * 0.35, curb_z_mid)
+			c_cs.rotation.x = slope_ang
+			body.add_child(c_cs)
+
+	st_stone.generate_normals()
+	st_deck.generate_normals()
+	st_marble.generate_normals()
+
+	var stone_mi := MeshInstance3D.new()
+	stone_mi.name = "BridgeEndGranitePlazas"
+	stone_mi.mesh = st_stone.commit()
+	stone_mi.material_override = stone_mat
+	trans_root.add_child(stone_mi)
+
+	var marble_mi := MeshInstance3D.new()
+	marble_mi.name = "BridgeEndMarbleParapets"
+	marble_mi.mesh = st_marble.commit()
+	marble_mi.material_override = stone_mat
+	trans_root.add_child(marble_mi)
+
+	var deck_mi := MeshInstance3D.new()
+	deck_mi.name = "BridgeEndSnowDecks"
+	deck_mi.mesh = st_deck.commit()
+	deck_mi.material_override = deck_mat
+	trans_root.add_child(deck_mi)
+
+
+func _build_bridge_end_islets(half_len: float, deck_end_y: float, stone_mat: Material) -> void:
 	var mound_mat := _make_snow_material(Color(0.28, 0.30, 0.31), 0.86, 0.88, 0.34, 0.28, 0.22, 0.15)
 	var roof_mat := _make_snow_material(Color(0.24, 0.28, 0.32), 0.62, 0.82, 0.38, 0.24, 0.35, 0.18)
 	var pillar_mat := StandardMaterial3D.new()
@@ -619,52 +823,59 @@ func _build_bridge_end_islets(half_len: float, stone_mat: Material) -> void:
 		ipm.set_shader_parameter("instance_tint_strength", 0.34)
 		ipm.set_shader_parameter("instance_snow_strength", 0.14)
 
-	# Left abutment islet (shore terrace + Kuoru-style octagonal lakeside pavilion)
+	# Left abutment islet (walkable snowy terrace seamlessly meeting West Bridgehead Plaza at y=deck_end_y)
+	var left_center := Vector3(-half_len - 15.0, 0.0, -3.0)
 	var left_islet := Node3D.new()
 	left_islet.name = "WestAbutmentIslet"
-	left_islet.position = Vector3(-half_len - 10.0, 0.0, 0.0)
+	left_islet.position = left_center
 	_bridge_root.add_child(left_islet)
 
+	var left_mesh := _make_islet_mound_mesh(left_center, -1.0, half_len, deck_end_y, 21.0, 16.0, 4.08, 7)
 	var left_mound := MeshInstance3D.new()
-	left_mound.mesh = _make_islet_mound_mesh(16.0, 12.0, 2.55, 7)
+	left_mound.name = "WestIsletMoundMesh"
+	left_mound.mesh = left_mesh
 	left_mound.material_override = mound_mat
 	left_islet.add_child(left_mound)
+	_attach_islet_trimesh_collider(left_islet, left_mesh, "WestIsletCollider")
 
-	_add_lakeside_pavilion(left_islet, Vector3(-4.5, 2.05, -4.2), 4.6, 5.2, pillar_mat, roof_mat, stone_mat)
-	_dress_islet_shore_rocks(left_islet, 14.5, 10.5, 5, 81101)
+	var lpav_local := Vector3(-6.2, 0.0, -3.5)
+	lpav_local.y = _sample_islet_world_y(left_center, -1.0, half_len, deck_end_y, 21.0, 16.0, 4.08, 7, left_center.x + lpav_local.x, left_center.z + lpav_local.z)
+	_add_lakeside_pavilion(left_islet, lpav_local, 4.6, 5.2, pillar_mat, roof_mat, stone_mat)
+	_dress_islet_shore_rocks(left_islet, 18.8, 13.8, 5, 81101)
 
-	# Right abutment islet (Nanhu Island rocky snowy mound + KuoruPavilion + ancient pines)
+	# Right abutment islet (Nanhu Island rocky snowy mound meeting East Bridgehead Plaza cleanly)
+	var right_center := Vector3(half_len + 20.0, 0.0, -3.5)
 	var right_islet := Node3D.new()
 	right_islet.name = "NanhuIslet"
-	right_islet.position = Vector3(half_len + 16.0, 0.0, -2.0)
+	right_islet.position = right_center
 	_bridge_root.add_child(right_islet)
 
+	var right_mesh := _make_islet_mound_mesh(right_center, 1.0, half_len, deck_end_y, 26.0, 19.5, 5.25, 13)
 	var right_mound := MeshInstance3D.new()
-	right_mound.mesh = _make_islet_mound_mesh(24.0, 18.0, 5.6, 13)
+	right_mound.name = "NanhuIsletMoundMesh"
+	right_mound.mesh = right_mesh
 	right_mound.material_override = mound_mat
 	right_islet.add_child(right_mound)
+	_attach_islet_trimesh_collider(right_islet, right_mesh, "NanhuIsletCollider")
 
-	_add_lakeside_pavilion(right_islet, Vector3(3.0, 4.35, 1.5), 5.2, 6.0, pillar_mat, roof_mat, stone_mat)
-	_dress_islet_shore_rocks(right_islet, 21.5, 16.0, 6, 81102)
+	var rpav_local := Vector3(4.0, 0.0, -1.5)
+	rpav_local.y = _sample_islet_world_y(right_center, 1.0, half_len, deck_end_y, 26.0, 19.5, 5.25, 13, right_center.x + rpav_local.x, right_center.z + rpav_local.z)
+	_add_lakeside_pavilion(right_islet, rpav_local, 5.2, 6.0, pillar_mat, roof_mat, stone_mat)
+	_dress_islet_shore_rocks(right_islet, 23.0, 17.2, 6, 81102)
 
-	# Snow-flocked ancient Chinese oil pines on both islets (single MultiMesh, zero cone trees)
+	# Snow-flocked ancient Chinese oil pines on both islets (sampled on exact sculpted terrain, clear of plazas/stairs)
 	var pine_mesh: Mesh = null
-	var pine_abs := ProjectSettings.globalize_path("res://assets/models/foliage/PineAncient_LOD.glb")
-	if FileAccess.file_exists(pine_abs):
-		var pdoc := GLTFDocument.new()
-		var pst := GLTFState.new()
-		if pdoc.append_from_file(pine_abs, pst) == OK:
-			var pscene := pdoc.generate_scene(pst)
-			if pscene != null:
-				var stack_p: Array[Node] = [pscene]
-				while not stack_p.is_empty():
-					var cn: Node = stack_p.pop_back()
-					if cn is MeshInstance3D and (cn as MeshInstance3D).mesh != null:
-						pine_mesh = (cn as MeshInstance3D).mesh
-						break
-					for ch in cn.get_children():
-						stack_p.append(ch)
-				pscene.free()
+	var pscene := _load_glb_disk_first("res://assets/models/foliage/PineAncient_LOD.glb")
+	if pscene != null:
+		var stack_p: Array[Node] = [pscene]
+		while not stack_p.is_empty():
+			var cn: Node = stack_p.pop_back()
+			if cn is MeshInstance3D and (cn as MeshInstance3D).mesh != null:
+				pine_mesh = (cn as MeshInstance3D).mesh
+				break
+			for ch in cn.get_children():
+				stack_p.append(ch)
+		pscene.free()
 	if pine_mesh == null:
 		pine_mesh = _make_stylized_pine_mesh()
 	var pine_transforms: Array[Transform3D] = []
@@ -673,27 +884,35 @@ func _build_bridge_end_islets(half_len: float, stone_mat: Material) -> void:
 	rng.seed = 171707
 
 	# Pines around left islet
-	for i in range(6):
-		var ang := deg_to_rad(110.0 + float(i) * 32.0)
-		var rad := rng.randf_range(7.0, 12.5)
-		var pos := Vector3(-half_len - 10.0 + cos(ang) * rad, 1.2, sin(ang) * rad * 0.78)
+	for i in range(7):
+		var ang := deg_to_rad(105.0 + float(i) * 30.0)
+		var rad := rng.randf_range(9.0, 14.5)
+		var wx := left_center.x + cos(ang) * rad
+		var wz := left_center.z + sin(ang) * rad * 0.78
+		if _is_in_bridge_clearance(wx, wz, half_len):
+			continue
+		var wy := _sample_islet_world_y(left_center, -1.0, half_len, deck_end_y, 21.0, 16.0, 4.08, 7, wx, wz)
+		if wy < 0.35:
+			continue
 		var sc := rng.randf_range(0.68, 1.02)
 		var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.88, 1.15), sc))
-		pine_transforms.append(Transform3D(b, pos))
+		pine_transforms.append(Transform3D(b, Vector3(wx, wy - 0.18, wz)))
 		pine_customs.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
 
 	# Pines around Nanhu islet
-	for i in range(13):
+	for i in range(14):
 		var ang := rng.randf_range(0.0, TAU)
-		var rad := rng.randf_range(6.5, 18.0)
-		var px := cos(ang) * rad
-		var pz := sin(ang) * rad * 0.78
-		if absf(px + 13.0) < 5.5 and absf(pz) < 5.0:
-			continue # Keep bridge ramp clear
-		var h_est := maxf(1.2, 4.8 * (1.0 - (rad / 22.0) * (rad / 22.0)))
+		var rad := rng.randf_range(8.5, 19.5)
+		var wx := right_center.x + cos(ang) * rad
+		var wz := right_center.z + sin(ang) * rad * 0.78
+		if _is_in_bridge_clearance(wx, wz, half_len):
+			continue
+		var wy := _sample_islet_world_y(right_center, 1.0, half_len, deck_end_y, 26.0, 19.5, 5.25, 13, wx, wz)
+		if wy < 0.35:
+			continue
 		var sc := rng.randf_range(0.75, 1.22)
 		var b := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc, sc * rng.randf_range(0.90, 1.20), sc))
-		pine_transforms.append(Transform3D(b, Vector3(half_len + 16.0 + px, h_est - 0.5, -2.0 + pz)))
+		pine_transforms.append(Transform3D(b, Vector3(wx, wy - 0.18, wz)))
 		pine_customs.append(Color(rng.randf(), rng.randf(), rng.randf(), rng.randf()))
 
 	var mm := MultiMesh.new()
@@ -713,39 +932,136 @@ func _build_bridge_end_islets(half_len: float, stone_mat: Material) -> void:
 	_bridge_root.add_child(mmi)
 
 
-func _make_islet_mound_mesh(rx: float, rz: float, peak_h: float, seed_val: int) -> ArrayMesh:
+func _is_in_bridge_clearance(wx: float, wz: float, half_len: float) -> bool:
+	var ax := absf(wx)
+	# Bridge deck & landing terrace clearance
+	if ax >= half_len - 2.0 and ax <= half_len + 11.2 and absf(wz) <= 6.8:
+		return true
+	# +Z sweeping staircase clearance
+	if ax >= half_len - 1.0 and ax <= half_len + 10.5 and wz >= 2.5 and wz <= 20.5:
+		return true
+	# Keep pavilion footprints clear
+	if Vector2(wx + half_len + 21.2, wz + 6.5).length() < 5.6:
+		return true
+	if Vector2(wx - (half_len + 24.0), wz + 5.0).length() < 6.2:
+		return true
+	return false
+
+
+func _attach_islet_trimesh_collider(parent: Node3D, mesh: ArrayMesh, col_name: String) -> void:
+	if mesh == null:
+		return
+	var sb := StaticBody3D.new()
+	sb.name = col_name
+	sb.collision_layer = 1
+	sb.collision_mask = 0
+	sb.set_meta("surface_type", "snow")
+	var cs := CollisionShape3D.new()
+	cs.shape = mesh.create_trimesh_shape()
+	sb.add_child(cs)
+	parent.add_child(sb)
+
+
+func _make_islet_mound_mesh(
+	islet_center: Vector3,
+	side_sign: float,
+	half_len: float,
+	deck_end_y: float,
+	rx: float,
+	rz: float,
+	peak_h: float,
+	seed_val: int
+) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var rings := 8
-	var segs := 20
+	var rings := 14
+	var segs := 32
 	for r in range(rings):
 		var f0 := float(r) / float(rings)
 		var f1 := float(r + 1) / float(rings)
 		for s in range(segs):
 			var a0 := float(s) / float(segs) * TAU
 			var a1 := float(s + 1) / float(segs) * TAU
-			var p00 := _sample_islet_pt(rx, rz, peak_h, f0, a0, seed_val)
-			var p10 := _sample_islet_pt(rx, rz, peak_h, f1, a0, seed_val)
-			var p11 := _sample_islet_pt(rx, rz, peak_h, f1, a1, seed_val)
-			var p01 := _sample_islet_pt(rx, rz, peak_h, f0, a1, seed_val)
+			var p00 := _sample_islet_pt(islet_center, side_sign, half_len, deck_end_y, rx, rz, peak_h, f0, a0, seed_val)
+			var p10 := _sample_islet_pt(islet_center, side_sign, half_len, deck_end_y, rx, rz, peak_h, f1, a0, seed_val)
+			var p11 := _sample_islet_pt(islet_center, side_sign, half_len, deck_end_y, rx, rz, peak_h, f1, a1, seed_val)
+			var p01 := _sample_islet_pt(islet_center, side_sign, half_len, deck_end_y, rx, rz, peak_h, f0, a1, seed_val)
 			_add_quad(st, p00, p01, p11, p10)
 	st.generate_normals()
 	return st.commit()
 
 
-func _sample_islet_pt(rx: float, rz: float, peak_h: float, f: float, ang: float, seed_val: int) -> Vector3:
-	var wobble := 1.0 + 0.14 * sin(ang * 3.0 + float(seed_val)) + 0.08 * cos(ang * 5.0 - float(seed_val) * 0.7)
-	var x := cos(ang) * rx * f * wobble
-	var z := sin(ang) * rz * f * wobble
+func _sample_islet_pt(
+	islet_center: Vector3,
+	side_sign: float,
+	half_len: float,
+	deck_end_y: float,
+	rx: float,
+	rz: float,
+	peak_h: float,
+	f: float,
+	ang: float,
+	seed_val: int
+) -> Vector3:
+	var wobble := 1.0 + 0.10 * sin(ang * 3.0 + float(seed_val)) + 0.06 * cos(ang * 5.0 - float(seed_val) * 0.7)
+	var lx := cos(ang) * rx * f * wobble
+	var lz := sin(ang) * rz * f * wobble
+	var wx := islet_center.x + lx
+	var wz := islet_center.z + lz
 	var y: float
 	if f >= 0.99:
 		y = -1.6
 	else:
-		y = lerpf(peak_h, -0.4, pow(f, 1.55)) + 0.35 * sin(ang * 2.0 + f * 4.0) * (1.0 - f)
-	return Vector3(x, y, z)
+		y = _sample_islet_world_y(islet_center, side_sign, half_len, deck_end_y, rx, rz, peak_h, seed_val, wx, wz)
+	return Vector3(lx, y, lz)
+
+
+func _sample_islet_world_y(
+	islet_center: Vector3,
+	side_sign: float,
+	half_len: float,
+	deck_end_y: float,
+	rx: float,
+	rz: float,
+	peak_h: float,
+	seed_val: int,
+	wx: float,
+	wz: float
+) -> float:
+	var lx := wx - islet_center.x
+	var lz := wz - islet_center.z
+	var ang := atan2(lz, lx)
+	var wobble := 1.0 + 0.10 * sin(ang * 3.0 + float(seed_val)) + 0.06 * cos(ang * 5.0 - float(seed_val) * 0.7)
+	var f := Vector2(lx / maxf(rx * wobble, 0.01), lz / maxf(rz * wobble, 0.01)).length()
+	if f >= 1.0:
+		return -1.6
+	var base_y := lerpf(peak_h, -0.35, pow(clampf(f, 0.0, 1.0), 1.75)) + 0.20 * sin(ang * 2.0 + f * 3.0) * (1.0 - f)
+	# Smooth flat walkable terrace blend right outside the bridgehead plaza opening (x=±83.2..±92, z in [-5..+5])
+	var outer_x: float = side_sign * (half_len + 9.20)
+	var dist_into_island: float = (wx - outer_x) * side_sign
+	if dist_into_island >= -0.8 and dist_into_island <= 9.5 and absf(wz) <= 6.2:
+		var bw_x := _smoothstep(-0.8, 1.2, dist_into_island) * (1.0 - _smoothstep(4.5, 9.5, dist_into_island))
+		var bw_z := 1.0 - _smoothstep(2.6, 6.2, absf(wz))
+		base_y = lerpf(base_y, deck_end_y - 0.04, bw_x * bw_z)
+
+	# Depress cleanly below bridge deck corridor (|wx| <= 75.5) and plaza/+Z staircase footprint so zero snow pokes through!
+	var ax := absf(wx)
+	if ax <= half_len + 1.8 and absf(wz) <= 5.5:
+		var dep_x := 1.0 - _smoothstep(half_len - 0.5, half_len + 1.8, ax)
+		var dep_z := 1.0 - _smoothstep(4.2, 5.5, absf(wz))
+		base_y = lerpf(base_y, -0.95, maxf(dep_x * dep_z, 0.0))
+	if ax >= half_len - 1.5 and ax <= half_len + 9.6 and wz >= 3.2 and wz <= 20.5:
+		var sdep_x := _smoothstep(half_len - 1.5, half_len + 0.5, ax) * (1.0 - _smoothstep(half_len + 7.6, half_len + 9.6, ax))
+		var sdep_z := _smoothstep(3.2, 4.8, wz) * (1.0 - _smoothstep(17.5, 20.5, wz))
+		base_y = lerpf(base_y, -0.95, sdep_x * sdep_z)
+	return base_y
 
 
 func _load_glb_disk_first(res_path: String) -> Node3D:
+	if ResourceLoader.exists(res_path):
+		var pk := ResourceLoader.load(res_path) as PackedScene
+		if pk != null:
+			return pk.instantiate() as Node3D
 	var abs_p := ProjectSettings.globalize_path(res_path)
 	if FileAccess.file_exists(abs_p):
 		var doc := GLTFDocument.new()
@@ -754,10 +1070,6 @@ func _load_glb_disk_first(res_path: String) -> Node3D:
 			var sc := doc.generate_scene(st) as Node3D
 			if sc != null:
 				return sc
-	if ResourceLoader.exists(res_path):
-		var pk := ResourceLoader.load(res_path) as PackedScene
-		if pk != null:
-			return pk.instantiate() as Node3D
 	return null
 
 
@@ -810,7 +1122,7 @@ func _build_bridge_pier_ice_collars(b17_meta: Dictionary) -> void:
 	_bridge_root.add_child(mmi)
 
 
-func _build_bridge_walkable_collider(b17_meta: Dictionary, half_len: float) -> void:
+func _build_bridge_walkable_collider(b17_meta: Dictionary, half_len: float) -> float:
 	var samples: Array[Vector2] = []
 	var raw_s: Variant = b17_meta.get("deck_samples", [])
 	if raw_s is Array and (raw_s as Array).size() >= 3:
@@ -822,33 +1134,7 @@ func _build_bridge_walkable_collider(b17_meta: Dictionary, half_len: float) -> v
 			var px := lerpf(-half_len, half_len, float(i) / 36.0)
 			samples.append(Vector2(px, _bridge_deck_y(px, half_len)))
 
-	# Add smooth end approach ramps connecting ±74m ends down to open lake ice (y=0.0 local)
-	if samples.size() >= 2:
-		var first_p := samples[0]
-		var last_p := samples[samples.size() - 1]
-		samples.insert(0, Vector2(first_p.x - 8.5, 0.0))
-		samples.append(Vector2(last_p.x + 8.5, 0.0))
-
-		# Visual snow-stone end approach ramps so players clearly see where to walk/skate onto the bridge
-		var st_ramp := SurfaceTool.new()
-		st_ramp.begin(Mesh.PRIMITIVE_TRIANGLES)
-		var r_hw := 3.15
-		for rp in [[Vector2(first_p.x - 8.5, 0.0), first_p], [last_p, Vector2(last_p.x + 8.5, 0.0)]]:
-			var a: Vector2 = rp[0]
-			var b: Vector2 = rp[1]
-			_add_quad(st_ramp, Vector3(a.x, a.y, r_hw), Vector3(b.x, b.y, r_hw), Vector3(b.x, b.y, -r_hw), Vector3(a.x, a.y, -r_hw))
-			_add_quad(st_ramp, Vector3(a.x, -0.25, r_hw), Vector3(b.x, -0.25, r_hw), Vector3(b.x, b.y, r_hw), Vector3(a.x, a.y, r_hw))
-			_add_quad(st_ramp, Vector3(b.x, -0.25, -r_hw), Vector3(a.x, -0.25, -r_hw), Vector3(a.x, a.y, -r_hw), Vector3(b.x, b.y, -r_hw))
-		st_ramp.generate_normals()
-		var ramp_mi := MeshInstance3D.new()
-		ramp_mi.name = "BridgeApproachRampsVisual"
-		ramp_mi.mesh = st_ramp.commit()
-		ramp_mi.material_override = _make_snow_material(
-			Color(0.84, 0.87, 0.92), 0.90, 0.88, 0.42, 0.25, 0.28, 0.16,
-			_tex_granite_diff, _tex_granite_nor, _tex_granite_rgh, Vector2(2.0, 2.0), 0.65, 0.24, 0.72
-		)
-		_bridge_root.add_child(ramp_mi)
-
+	var deck_end_y := samples[0].y if samples.size() > 0 else _bridge_deck_y(-half_len, half_len)
 	var deck_hw := float(b17_meta.get("deck_half_w", 3.10))
 	var slab_h := 0.45
 	var rail_h := 1.15
@@ -881,16 +1167,16 @@ func _build_bridge_walkable_collider(b17_meta: Dictionary, half_len: float) -> v
 		deck_col.transform = Transform3D(bs, mid - up_v * (slab_h * 0.5))
 		body.add_child(deck_col)
 
-		# Twin parapet guard walls along bridge span (skip outer ramps so players step freely on/off)
-		if i > 0 and i < samples.size() - 2:
-			for side in [-1.0, 1.0]:
-				var rc := CollisionShape3D.new()
-				rc.name = "BridgeRail_%02d_%s" % [i, "S" if side > 0 else "N"]
-				var rbox := BoxShape3D.new()
-				rbox.size = Vector3(seg_len + 0.12, rail_h, rail_thick)
-				rc.shape = rbox
-				rc.transform = Transform3D(bs, mid + up_v * (rail_h * 0.5) + Vector3(0.0, 0.0, side * (deck_hw + rail_thick * 0.5)))
-				body.add_child(rc)
+		# Twin parapet guard walls along full bridge span (plazas pick up seamlessly at ±74m!)
+		for side in [-1.0, 1.0]:
+			var rc := CollisionShape3D.new()
+			rc.name = "BridgeRail_%02d_%s" % [i, "S" if side > 0 else "N"]
+			var rbox := BoxShape3D.new()
+			rbox.size = Vector3(seg_len + 0.12, rail_h, rail_thick)
+			rc.shape = rbox
+			rc.transform = Transform3D(bs, mid + up_v * (rail_h * 0.5) + Vector3(0.0, 0.0, side * (deck_hw + rail_thick * 0.5)))
+			body.add_child(rc)
+	return deck_end_y
 
 
 func _wrap_b2_snow_model(
@@ -1009,6 +1295,33 @@ func _add_lakeside_pavilion(
 
 	var kuoru := _load_glb_disk_first(KUORU_PAV_GLB_PATH)
 	if kuoru != null:
+		# Grounded octagonal granite foundation plinth extending -1.8m down into sculpted islet
+		var k_plinth := MeshInstance3D.new()
+		k_plinth.name = "KuoruFoundationPlinth"
+		var kc := CylinderMesh.new()
+		kc.top_radius = radius * 0.86
+		kc.bottom_radius = radius * 0.96
+		kc.height = 1.88
+		kc.radial_segments = 8
+		k_plinth.mesh = kc
+		k_plinth.position = Vector3(0.0, -0.86, 0.0)
+		k_plinth.material_override = stone_mat
+		pav.add_child(k_plinth)
+
+		var k_sb := StaticBody3D.new()
+		k_sb.name = "KuoruPavilionCollider"
+		k_sb.collision_layer = 1
+		k_sb.collision_mask = 0
+		k_sb.set_meta("surface_type", "stone")
+		var k_cs := CollisionShape3D.new()
+		var k_cyl := CylinderShape3D.new()
+		k_cyl.radius = radius * 0.82
+		k_cyl.height = 6.5
+		k_cs.shape = k_cyl
+		k_cs.position = Vector3(0.0, 2.4, 0.0)
+		k_sb.add_child(k_cs)
+		pav.add_child(k_sb)
+
 		kuoru.name = "KuoruPavilionGLB"
 		kuoru.scale = Vector3.ONE * (radius / 5.1)
 		_wrap_b2_snow_model(kuoru, 0.68, 0.54, 0.80)

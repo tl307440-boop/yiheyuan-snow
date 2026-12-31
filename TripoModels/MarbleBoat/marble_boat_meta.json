@@ -1,10 +1,10 @@
 {
   "asset": "MarbleBoat",
-  "version": "v2_highpoly_redecimated",
+  "version": "v3_walkable_stern_doorway",
   "replace_railings": false,
   "raw_tris": 1814826,
-  "final_tris": 32209,
-  "hull_tris": 32185,
+  "final_tris": 31609,
+  "hull_tris": 31585,
   "glass_tris": 24,
   "span_xyz_blender": [
     8.651,
@@ -20,7 +20,7 @@
     -1.7,
     10.511
   ],
-  "deck_y_local": 1.91,
+  "deck_y_local": 2.02,
   "starboard_entry_local": [
     3.893,
     1.91,
@@ -45,6 +45,21 @@
     "removed_floater_faces": 0,
     "filled_holes": 0
   },
-  "bytes": 12906036,
-  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\MarbleBoat.glb"
+  "bytes": 4926308,
+  "out_glb": "C:\\Users\\fuyuhao\\.gemini\\antigravity\\brain\\a084ad64-821e-46a9-84a8-1f6881101dbd\\scratch\\refined\\MarbleBoat.glb",
+  "boarding_entry_local": [
+    3.35,
+    2.02,
+    6.6
+  ],
+  "walkable_polish": {
+    "door_faces_deleted": 231,
+    "gallery_shards_deleted": 369,
+    "flattened_stern_verts": 187,
+    "flattened_bow_verts": 77,
+    "flattened_gallery_verts": 401,
+    "stray_objects_removed": [
+      "SeventeenArchBridge"
+    ]
+  }
 }

@@ -16,6 +16,7 @@ const SHADER_SNOW := "res://assets/shaders/snow_accumulate.gdshader"
 const SNOW_DIFF := "res://assets/textures/pbr/snow/snow_diff.jpg"
 const SNOW_NOR := "res://assets/textures/pbr/snow/snow_nor_gl.png"
 const SNOW_RGH := "res://assets/textures/pbr/snow/snow_rough.png"
+const WorldGrounding := preload("res://scripts/world/world_grounding.gd")
 
 var _lamp_lights: Array[OmniLight3D] = []
 var _lamp_core_mats: Array[StandardMaterial3D] = []
@@ -78,6 +79,7 @@ func _mount_paifang() -> void:
 	_wrap_snow(model, 0.64, 0.56, 0.78, Color(0.96, 0.94, 0.92), 0.78)
 	holder.add_child(model)
 	add_child(holder)
+	WorldGrounding.ground_prop(holder, 0.10, false)
 
 	# 4 individual pillar colliders so all 3 arch bays remain 100% open & walkable/skateable!
 	var sb := StaticBody3D.new()
@@ -110,6 +112,7 @@ func _mount_bronze_ox() -> void:
 	_wrap_snow(model, 0.56, 0.58, 0.68, Color(1.06, 0.96, 0.80), 0.42)
 	holder.add_child(model)
 	add_child(holder)
+	WorldGrounding.ground_prop(holder, 0.07, true, 1.15, 0.14)
 
 	var meta := _load_meta(META_OX)
 	var sp: Array = meta.get("span_xyz_godot", [1.68, 2.62, 3.40])
@@ -131,12 +134,16 @@ func _mount_street_lamps() -> void:
 	var head_y := float(meta.get("lantern_head_y", 3.35))
 	var lamp_sc := 0.95
 	var positions := [
-		Vector3(3.25, 0.0, -8.0),
-		Vector3(3.25, 0.0, -24.0),
-		Vector3(3.25, 0.0, -40.0),
-		Vector3(-2.60, 0.0, -65.8),
-		Vector3(3.15, 0.0, 8.8),
-		Vector3(9.45, 0.0, 8.8),
+		# 4 promenade lamps tucked flush to Long Corridor east plinth on closed-bay piers (never blocking open bays -10/-30/-50)
+		Vector3(2.62, 0.0, -4.0),
+		Vector3(2.62, 0.0, -16.0),
+		Vector3(2.62, 0.0, -28.0),
+		Vector3(2.62, 0.0, -44.0),
+		# West terrace corner flanking EndPavilion (clear of MarbleBoatPier opening z in [-56..-66])
+		Vector3(-3.18, 0.0, -58.6),
+		# 2 south Paifang flanking lamps neatly inside BridgeApproach balustrades (deck spans x=[2.45..10.05] at z=5.8)
+		Vector3(3.05, 0.0, 5.8),
+		Vector3(9.45, 0.0, 5.8),
 	]
 	var core_mat := StandardMaterial3D.new()
 	core_mat.albedo_color = Color(1.0, 0.88, 0.62)
@@ -160,10 +167,12 @@ func _mount_street_lamps() -> void:
 	for i in range(positions.size()):
 		var holder := Node3D.new()
 		holder.name = "ImperialStreetLamp_%02d" % i
-		holder.position = positions[i]
+		var base_p: Vector3 = positions[i]
+		holder.position = Vector3(base_p.x, WorldGrounding.sample_ground_y(Vector2(base_p.x, base_p.z), base_p.y), base_p.z)
 		holder.scale = Vector3.ONE * lamp_sc
 		var inst := src_proto.duplicate() as Node3D
 		holder.add_child(inst)
+		WorldGrounding.ground_prop(holder, 0.10, true, 0.56, 0.12)
 
 		var core := MeshInstance3D.new()
 		core.name = "LampPaperCore"
@@ -260,6 +269,10 @@ func _load_meta(res_path: String) -> Dictionary:
 
 
 func _load_glb(res_path: String) -> Node3D:
+	if ResourceLoader.exists(res_path):
+		var pk := ResourceLoader.load(res_path) as PackedScene
+		if pk != null:
+			return pk.instantiate() as Node3D
 	var abs_p := ProjectSettings.globalize_path(res_path)
 	if FileAccess.file_exists(abs_p):
 		var doc := GLTFDocument.new()
@@ -268,8 +281,4 @@ func _load_glb(res_path: String) -> Node3D:
 			var n := doc.generate_scene(st) as Node3D
 			if n != null:
 				return n
-	if ResourceLoader.exists(res_path):
-		var pk := ResourceLoader.load(res_path) as PackedScene
-		if pk != null:
-			return pk.instantiate() as Node3D
 	return null

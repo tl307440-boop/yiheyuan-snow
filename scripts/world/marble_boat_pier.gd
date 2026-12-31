@@ -12,7 +12,7 @@ const GLB_MARBLE_BOAT_META := "res://TripoModels/MarbleBoat/marble_boat_meta.jso
 const GLB_MARBLE_BOAT_FALLBACK := "res://assets/models/landmarks/marble_boat.glb"
 const SCENE_BALUSTRADE := "res://scenes/modular/balustrade_segment.tscn"
 const SCENE_LAMP_STAND := "res://scenes/props/landmark_lamp_stand.tscn"
-const BoatRideScript := preload("res://scripts/world/boat_ride_controller.gd")
+const SeatAnchorScript := preload("res://scripts/world/seat_anchor.gd")
 const SHADER_SNOW := "res://assets/shaders/snow_accumulate.gdshader"
 
 const SNOW_DIFF_PATH := "res://assets/textures/pbr/snow/snow_diff.jpg"
@@ -236,8 +236,8 @@ func _build_quay_deck_and_embankment() -> void:
 	stairs_body.add_child(scol)
 	_gen_root.add_child(stairs_body)
 
-	# 2 carved stone mooring bollards near north edge facing the boat
-	for bx in [-13.2, -28.0]:
+	# 2 carved stone mooring bollards near north edge clear of boarding doorway (x in [-29.0..-26.2]) & ice stairs (x in [-18.0..-14.0])
+	for bx in [-13.2, -30.2]:
 		var bmi := MeshInstance3D.new()
 		bmi.name = "MooringBollard"
 		var cyl := CylinderMesh.new()
@@ -303,12 +303,12 @@ func _build_pier_balustrades_and_lanterns() -> void:
 	_gen_root.add_child(bal_holder)
 
 	# Perimeter runs: leave x = -3.72, z in [-56.0, -66.0] open for LakesidePromenade terrace passage!
-	# North rail opens at x = -18.0..-14.0 (ice stairs) and x = -23.8..-20.6 (boat boarding doorway!)
+	# North rail opens at x = -18.0..-14.0 (ice stairs) and x = -29.0..-26.2 (starboard-stern boat boarding doorway!)
 	var runs := [
 		[Vector2(-3.72, -67.72), Vector2(-3.72, -71.72), 2, false, true, "EastNorthStub"],
 		[Vector2(-3.72, -71.72), Vector2(-14.00, -71.72), 4, false, true, "NorthRailEast"],
-		[Vector2(-18.00, -71.72), Vector2(-20.60, -71.72), 1, true, true, "NorthRailMid"],
-		[Vector2(-23.80, -71.72), Vector2(-31.72, -71.72), 3, true, true, "NorthRailWest"],
+		[Vector2(-18.00, -71.72), Vector2(-26.20, -71.72), 3, true, true, "NorthRailMid"],
+		[Vector2(-29.00, -71.72), Vector2(-31.72, -71.72), 1, true, true, "NorthRailWest"],
 		[Vector2(-31.72, -71.72), Vector2(-31.72, -54.28), 7, false, true, "WestEndRail"],
 		[Vector2(-31.72, -54.28), Vector2(-3.72, -54.28), 11, false, true, "SouthRail"],
 		[Vector2(-3.72, -54.28), Vector2(-3.72, -56.00), 1, false, true, "EastSouthStub"],
@@ -320,8 +320,8 @@ func _build_pier_balustrades_and_lanterns() -> void:
 	var stand_packed: PackedScene = load(SCENE_LAMP_STAND) as PackedScene if ResourceLoader.exists(SCENE_LAMP_STAND) else null
 	if stand_packed != null:
 		var stand_defs := [
-			["PierLampStand_East", Vector3(-9.2, 0.0, -70.95)],
-			["PierLampStand_West", Vector3(-29.2, 0.0, -70.85)],
+			["PierLampStand_East", Vector3(-9.2, 0.0, -71.05)],
+			["PierLampStand_West", Vector3(-30.55, 0.0, -71.05)],
 		]
 		for sd in stand_defs:
 			var stand := stand_packed.instantiate() as Node3D
@@ -397,13 +397,14 @@ func _load_boat_meta() -> Dictionary:
 
 func _build_boat_boarding_steps() -> void:
 	var meta := _load_boat_meta()
-	var deck_y_local := float(meta.get("deck_y_local", 1.70))
-	var target_y := clampf(LAKE_ICE_Y + deck_y_local, 0.15, 0.70)
-	var step_cx := -22.2
-	var step_w := 2.80
+	var deck_y_local := float(meta.get("deck_y_local", 2.02))
+	var target_y := LAKE_ICE_Y + deck_y_local # exact +0.82m flush with boat paved deck!
+	var step_cx := -27.60
+	var step_w := 2.55
 	var z_start := -71.85
-	var z_end := -74.65
-	var total_d := absf(z_end - z_start)
+	var z_ramp_end := -73.45
+	var z_bridge_end := -74.75
+	var total_d := absf(z_ramp_end - z_start)
 	var base_y := LAKE_ICE_Y - 0.16
 
 	var marble_mat := _make_snow_pbr_material(Color(0.86, 0.89, 0.94), 0.86, 0.82, 0.54, 0.26, 0.30, 0.16, true)
@@ -416,7 +417,7 @@ func _build_boat_boarding_steps() -> void:
 	var n_steps := 4
 	var tread_d := total_d / float(n_steps)
 	for i in range(n_steps):
-		var t_top := lerpf(0.06, target_y, float(i + 1) / float(n_steps))
+		var t_top := lerpf(0.08, target_y, float(i + 1) / float(n_steps))
 		var h_i := t_top - base_y
 		var cz := z_start - tread_d * (float(i) + 0.5)
 		var tread := MeshInstance3D.new()
@@ -428,12 +429,24 @@ func _build_boat_boarding_steps() -> void:
 		tread.position = Vector3(step_cx, base_y + h_i * 0.5, cz)
 		root_steps.add_child(tread)
 
-	# Twin low carved marble cheek curbs flanking the steps (matching balustrade stone tone)
+	# Flat Hanbaiyu boarding threshold bridge reaching smoothly across waterline gap onto boat stern deck
+	var bridge_len := absf(z_bridge_end - z_ramp_end) + 0.10
+	var bridge_h := target_y - base_y
+	var bridge_mi := MeshInstance3D.new()
+	bridge_mi.name = "BoardingThresholdBridge"
+	var bbm := BoxMesh.new()
+	bbm.size = Vector3(step_w, bridge_h, bridge_len)
+	bridge_mi.mesh = bbm
+	bridge_mi.material_override = marble_mat
+	bridge_mi.position = Vector3(step_cx, base_y + bridge_h * 0.5, 0.5 * (z_ramp_end + z_bridge_end))
+	root_steps.add_child(bridge_mi)
+
+	# Twin low carved marble cheek curbs flanking the climbing stairs (stop clear of boat deck interior)
 	var slope_ang := atan2(target_y, total_d)
-	var curb_h := 0.36
+	var curb_h := 0.38
 	var curb_w := 0.26
-	var curb_len := sqrt(total_d * total_d + target_y * target_y) + 0.16
-	var z_mid := 0.5 * (z_start + z_end)
+	var curb_len := sqrt(total_d * total_d + target_y * target_y) + 0.14
+	var z_mid := 0.5 * (z_start + z_ramp_end)
 	var y_mid := 0.5 * target_y
 
 	var body := StaticBody3D.new()
@@ -449,13 +462,21 @@ func _build_boat_boarding_steps() -> void:
 	var hw := step_w * 0.5
 	convex.points = PackedVector3Array([
 		Vector3(-hw, 0.0, z_start + 0.15), Vector3(hw, 0.0, z_start + 0.15),
-		Vector3(-hw, target_y, z_end), Vector3(hw, target_y, z_end),
+		Vector3(-hw, target_y, z_ramp_end), Vector3(hw, target_y, z_ramp_end),
 		Vector3(-hw, base_y, z_start + 0.15), Vector3(hw, base_y, z_start + 0.15),
-		Vector3(-hw, base_y, z_end), Vector3(hw, base_y, z_end),
+		Vector3(-hw, base_y, z_ramp_end), Vector3(hw, base_y, z_ramp_end),
 	])
 	ramp_col.shape = convex
 	ramp_col.position = Vector3(step_cx, 0.0, 0.0)
 	body.add_child(ramp_col)
+
+	var b_col := CollisionShape3D.new()
+	b_col.name = "BoardingBridgeSlabCol"
+	var b_box := BoxShape3D.new()
+	b_box.size = Vector3(step_w, bridge_h, bridge_len)
+	b_col.shape = b_box
+	b_col.position = Vector3(step_cx, base_y + bridge_h * 0.5, 0.5 * (z_ramp_end + z_bridge_end) - 0.08)
+	body.add_child(b_col)
 
 	for side in [-1.0, 1.0]:
 		var cx_side: float = step_cx + side * (step_w * 0.5 + curb_w * 0.5)
@@ -505,21 +526,136 @@ func _mount_marble_boat_and_ice_ring() -> void:
 		else:
 			_apply_boat_materials(boat_inst)
 
-	# Solid hull collision fitted tightly to marble_boat_meta.json span_xyz_godot (+0.25m margin)
-	var col_size := Vector3(6.16, 5.4, 18.88)
-	if using_b2_boat and boat_meta.has("span_xyz_godot"):
-		var sp: Array = boat_meta["span_xyz_godot"]
-		if sp.size() >= 3:
-			col_size = Vector3(float(sp[0]) + 0.25, maxf(5.0, float(sp[1]) * 0.72), float(sp[2]) + 0.25)
+	var deck_y_local := float(boat_meta.get("deck_y_local", 2.02))
+	# Fitted flat snow-dusted Hanbaiyu stone deck paving (replaces jagged Tripo ribbed floor!)
+	var deck_mat := _make_snow_pbr_material(Color(0.86, 0.89, 0.94), 0.86, 0.72, 0.52, 0.24, 0.28, 0.16, true)
+	var slab_t := 0.16
+	var paving_holder := Node3D.new()
+	paving_holder.name = "MarbleBoatPavedDeck"
+	boat_root.add_child(paving_holder)
+	var slab_defs := [
+		["SternDeckSlab", Vector3(0.0, deck_y_local - slab_t * 0.5, 6.60), Vector3(6.20, slab_t, 3.70)],
+		["PortGallerySlab", Vector3(-2.58, deck_y_local - slab_t * 0.5, 0.0), Vector3(1.14, slab_t, 9.90)],
+		["StarboardGallerySlab", Vector3(2.58, deck_y_local - slab_t * 0.5, 0.0), Vector3(1.14, slab_t, 9.90)],
+		["BowDeckSlab", Vector3(0.0, deck_y_local - slab_t * 0.5, -6.42), Vector3(5.30, slab_t, 3.35)],
+	]
+	for sd in slab_defs:
+		var smi := MeshInstance3D.new()
+		smi.name = String(sd[0])
+		var sbm := BoxMesh.new()
+		sbm.size = sd[2] as Vector3
+		smi.mesh = sbm
+		smi.material_override = deck_mat
+		smi.position = sd[1] as Vector3
+		paving_holder.add_child(smi)
+
+	# Walkable multi-shape architectural collider: fitted lower hull slab (flush with starboard-stern doorway!)
+	# + paddle-wheel box colliders + enclosed cabin core + bulwark rails with open 2.8m stern boarding doorway!
+	var hull_span := Vector3(6.30, deck_y_local + 0.24, 18.60)
 	var boat_col_body := StaticBody3D.new()
 	boat_col_body.name = "MarbleBoatCollider"
-	var bshape := BoxShape3D.new()
-	bshape.size = col_size
-	var bcol := CollisionShape3D.new()
-	bcol.shape = bshape
-	bcol.position = Vector3(0.0, col_size.y * 0.5, 0.0)
-	boat_col_body.add_child(bcol)
+	boat_col_body.collision_layer = 1
+	boat_col_body.collision_mask = 0
+	boat_col_body.set_meta("surface_type", "stone")
 	boat_root.add_child(boat_col_body)
+
+	var hull_cs := CollisionShape3D.new()
+	hull_cs.name = "HullLowerDeckSlab"
+	var hull_box := BoxShape3D.new()
+	hull_box.size = hull_span
+	hull_cs.shape = hull_box
+	hull_cs.position = Vector3(0.0, deck_y_local - hull_span.y * 0.5, 0.0)
+	boat_col_body.add_child(hull_cs)
+
+	# Side paddle-wheel housings (z in [-3.8..-0.2], clear of stern doorway z in [+5.2..+8.0] & gallery)
+	for side_x in [-3.78, 3.78]:
+		var wcs := CollisionShape3D.new()
+		wcs.name = "PaddleWheelCol_%s" % ("L" if side_x < 0.0 else "R")
+		var wbox := BoxShape3D.new()
+		wbox.size = Vector3(1.18, 3.20, 3.60)
+		wcs.shape = wbox
+		wcs.position = Vector3(side_x, 1.35, -2.05)
+		boat_col_body.add_child(wcs)
+
+	var cabin_cs := CollisionShape3D.new()
+	cabin_cs.name = "CabinCoreWall"
+	var cabin_box := BoxShape3D.new()
+	cabin_box.size = Vector3(4.00, 5.40, 9.00)
+	cabin_cs.shape = cabin_box
+	cabin_cs.position = Vector3(0.0, deck_y_local + 2.70, 0.10)
+	boat_col_body.add_child(cabin_cs)
+
+	var rail_h := 1.05
+	var rail_t := 0.34
+	var rail_y := deck_y_local + rail_h * 0.5
+	var rail_defs := [
+		["PortBulwarkCol", Vector3(-3.35, rail_y, 0.20), Vector3(rail_t, rail_h, 16.60)],
+		["BowBulwarkCol", Vector3(0.0, rail_y, -8.25), Vector3(6.40, rail_h, rail_t)],
+		["SternBulwarkCol", Vector3(0.0, rail_y, 8.55), Vector3(6.80, rail_h, rail_t)],
+		# Starboard side leaves z in [+5.2, +8.0] 100% open to PierBoatBoardingSteps!
+		["StarboardBulwarkFwdCol", Vector3(3.35, rail_y, -1.55), Vector3(rail_t, rail_h, 13.50)],
+		["StarboardBulwarkAftCol", Vector3(3.35, rail_y, 8.28), Vector3(rail_t, rail_h, 0.56)],
+	]
+	for rd in rail_defs:
+		var rcs := CollisionShape3D.new()
+		rcs.name = String(rd[0])
+		var rbox := BoxShape3D.new()
+		rbox.size = rd[2] as Vector3
+		rcs.shape = rbox
+		rcs.position = rd[1] as Vector3
+		boat_col_body.add_child(rcs)
+
+	# Carved Hanbaiyu bow viewing bench & SeatAnchor facing Kunming Lake, 17-Arch Bridge & Foxiangge
+	var bench_local := Vector3(0.0, deck_y_local, -6.55)
+	var bench_mi := MeshInstance3D.new()
+	bench_mi.name = "BoatBowBenchSeat"
+	var bench_top := BoxMesh.new()
+	bench_top.size = Vector3(1.60, 0.14, 0.52)
+	bench_mi.mesh = bench_top
+	bench_mi.material_override = deck_mat
+	bench_mi.position = bench_local + Vector3(0.0, 0.45, 0.0)
+	boat_root.add_child(bench_mi)
+	for lx in [-0.58, 0.58]:
+		var leg := MeshInstance3D.new()
+		leg.name = "BoatBowBenchLeg_%s" % ("L" if lx < 0.0 else "R")
+		var lbm := BoxMesh.new()
+		lbm.size = Vector3(0.24, 0.38, 0.44)
+		leg.mesh = lbm
+		leg.material_override = deck_mat
+		leg.position = bench_local + Vector3(lx, 0.19, 0.0)
+		boat_root.add_child(leg)
+
+	# Keep subtle carved front molding cap under bow seat for clean silhouette
+	var rail_trim := MeshInstance3D.new()
+	rail_trim.name = "BoatBowBenchApron"
+	var rtm := BoxMesh.new()
+	rtm.size = Vector3(1.18, 0.12, 0.34)
+	rail_trim.mesh = rtm
+	rail_trim.material_override = deck_mat
+	rail_trim.position = bench_local + Vector3(0.0, 0.34, 0.0)
+	boat_root.add_child(rail_trim)
+
+	var bench_col := CollisionShape3D.new()
+	bench_col.name = "BoatBowBenchCol"
+	var bench_box := BoxShape3D.new()
+	bench_box.size = Vector3(1.66, 0.56, 0.58)
+	bench_col.shape = bench_box
+	bench_col.position = bench_local + Vector3(0.0, 0.28, 0.0)
+	boat_col_body.add_child(bench_col)
+
+	var bow_anchor := SeatAnchorScript.new()
+	bow_anchor.name = "BoatBowSeat"
+	bow_anchor.seat_id = "marble_boat_bow"
+	bow_anchor.seat_label = "清晏舫船头 · 凭栏观雪"
+	bow_anchor.prompt_text = "[E] 坐赏石舫雪景 · 聆听《发如雪》"
+	bow_anchor.seat_height = 0.6575
+	bow_anchor.is_pavilion = true
+	bow_anchor.use_look_target_world = true
+	bow_anchor.look_target_world = Vector3(168.0, 22.0, -295.0)
+	bow_anchor.camera_orbit_local = Vector3(-1.45, 0.42, -2.05)
+	bow_anchor.position = bench_local
+	bow_anchor.rotation.y = 0.0
+	boat_root.add_child(bow_anchor)
 
 	# Tight interior-only shadow-casting warm amber cabin lights ("外冷内暖": hull blocks light spilling outside!)
 	var f1_pos := Vector3(0.0, 2.85, 0.25)
@@ -555,17 +691,12 @@ func _mount_marble_boat_and_ice_ring() -> void:
 	# Subtle ice-crack frost collar hugging the moored hull at lake level (y = -1.185)
 	_build_waterline_ice_crack_ring(boat_root)
 
-	# Interactive moored rocking + [B] scenic Kunming Lake cruise controller
-	var ride := Node.new()
-	ride.name = "BoatRideController"
-	ride.set_script(BoatRideScript)
-	boat_root.add_child(ride)
-	var steps_node := _gen_root.get_node_or_null("PierBoatBoardingSteps") as Node3D
-	if ride.has_method("setup"):
-		ride.call("setup", boat_root, steps_node)
-
 
 func _load_glb_disk_first(res_path: String) -> Node3D:
+	if ResourceLoader.exists(res_path):
+		var pk := ResourceLoader.load(res_path) as PackedScene
+		if pk != null:
+			return pk.instantiate() as Node3D
 	var abs_p := ProjectSettings.globalize_path(res_path)
 	if FileAccess.file_exists(abs_p):
 		var doc := GLTFDocument.new()
@@ -574,10 +705,6 @@ func _load_glb_disk_first(res_path: String) -> Node3D:
 			var sc := doc.generate_scene(st) as Node3D
 			if sc != null:
 				return sc
-	if ResourceLoader.exists(res_path):
-		var pk := ResourceLoader.load(res_path) as PackedScene
-		if pk != null:
-			return pk.instantiate() as Node3D
 	return null
 
 

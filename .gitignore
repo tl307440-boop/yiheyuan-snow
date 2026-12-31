@@ -30,3 +30,8 @@ secrets.json
 assets/audio/music/*.mp3
 assets/audio/music/*.mp3.import
 assets/audio/music/*.lrc
+
+# Python bytecode from local skill scripts
+__pycache__/
+*.pyc
+

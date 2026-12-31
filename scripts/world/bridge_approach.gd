@@ -660,7 +660,7 @@ func _build_bridge_inner_curb_rails(curb_curves: Array) -> void:
 	_gen_root.add_child(gr_holder)
 
 	var marble := LakesideBuilder.mat_marble()
-	var coping := LakesideBuilder.mat_marble_coping()
+	var coping := LakesideBuilder.mat_marble_relief()
 
 	for cc in curb_curves:
 		var side_name := String(cc["side"])
@@ -683,8 +683,9 @@ func _build_bridge_inner_curb_rails(curb_curves: Array) -> void:
 			sb.set_meta("surface_type", "stone")
 			curb_holder.add_child(sb)
 
-			LakesideBuilder._add_chamfered_box(sb, Vector3(0.0, 0.23, 0.0), Vector3(0.14, 0.46, seg_len + 0.04), marble, "CurbBody", 0.014)
-			LakesideBuilder._add_chamfered_box(sb, Vector3(0.0, 0.452, 0.0), Vector3(0.16, 0.056, seg_len + 0.04), coping, "CurbCoping", 0.010)
+			# Leave crisp recessed vertical masonry joints between visual stone blocks (colliders stay continuous)
+			LakesideBuilder._add_chamfered_box(sb, Vector3(0.0, 0.23, 0.0), Vector3(0.14, 0.46, maxf(seg_len - 0.008, 0.08)), marble, "CurbBody", 0.014)
+			LakesideBuilder._add_chamfered_box(sb, Vector3(0.0, 0.452, 0.0), Vector3(0.16, 0.056, maxf(seg_len - 0.006, 0.08)), coping, "CurbCoping", 0.010)
 
 			var cs := CollisionShape3D.new()
 			var bshape := BoxShape3D.new()

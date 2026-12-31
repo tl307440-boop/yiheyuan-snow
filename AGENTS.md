@@ -1,4 +1,4 @@
-﻿# AGENTS.md — 颐和园 · 雪 (Godot 4.7.2, Forward+)
+﻿# AGENTS.md — 颐和园 · 雪 (Godot 4.8, Forward+)
 
 项目根目录：`D:\godot\颐和园`（主场景 `res://scenes/main.tscn`）。
 
@@ -20,6 +20,6 @@
 
 ## 视觉验收闭环
 - 每次改场景/Shader 后必须运行真实 Forward+ 窗口并截图至少 2 个机位，使用：
-  `D:\godot\Godot_v4.7.2-stable_win64_console.exe --path "D:\godot\颐和园" --windowed --resolution 1600x900 --script res://scripts/verify/realism_capture.gd -- --out-dir="D:/godot/颐和园/screenshots/realism" --tag=<tag> --preset=0`
+  `D:\godot\Godot_v4.8-stable_win64_console.exe --path "D:\godot\颐和园" --windowed --resolution 1600x900 --script res://scripts/verify/realism_capture.gd -- --out-dir="D:/godot/颐和园/screenshots/realism" --tag=<tag> --preset=0`
 - 截图与参考照片（`docs/refs/` 及用户提供的真实颐和园雪景）逐项对比：构图、材质质感、光照对比、锯齿/颗粒感；写出具体缺陷清单并继续修复。
 - 已有 MCP：godot-agent-kit（`godot` stdio server，`addons/agent_bridge` 已安装；编辑器内监听 127.0.0.1:6550，游戏内 6551）。详细技能见 `godot-realistic-visual` 与 `godot-gamedev`。

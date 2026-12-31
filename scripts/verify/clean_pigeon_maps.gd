@@ -19,9 +19,9 @@ func _initialize() -> void:
 	img.convert(Image.FORMAT_RGBA8)
 	var w := img.get_width()
 	var h := img.get_height()
-	var filled := img.duplicate()
+	var filled: Image = img.duplicate()
 	for _pass in range(20):
-		var nxt := filled.duplicate()
+		var nxt: Image = filled.duplicate()
 		var changed := 0
 		for y in h:
 			for x in w:

@@ -370,10 +370,11 @@ void fragment() {
 	float night_ramp = smoothstep(0.08, 0.72, lantern_glint_intensity);
 	vec3 to_lamp = local_lamp_pos - v_world_pos;
 	float lamp_dist = length(to_lamp);
+	vec3 to_lamp_dir = to_lamp / max(lamp_dist, 0.001);
 	float lamp_w = clamp(local_lamp_energy / (1.0 + lamp_dist * lamp_dist * 0.018), 0.0, 1.0);
-	vec3 ambient_warm_dir = normalize(vec3(-0.35, 0.45, -0.55));
-	vec3 lamp_dir = normalize(mix(ambient_warm_dir, to_lamp / max(lamp_dist, 0.001), lamp_w));
-	vec3 h_lamp = normalize(view_dir_w + lamp_dir);
+	float lamp_near = smoothstep(0.08, 0.42, lamp_w) * smoothstep(0.05, 0.35, dot(wn, to_lamp_dir));
+	float lamp_range_att = 1.0 / (1.0 + lamp_dist * lamp_dist * 0.055);
+	vec3 h_lamp = normalize(view_dir_w + to_lamp_dir);
 
 	float sun_sparkle = 0.0;
 	float lamp_sparkle = 0.0;
@@ -396,33 +397,36 @@ void fragment() {
 					vec3 facet = normalize(wn + (hash33(c_id + vec3(3.1, 8.2, 5.7)) * 2.0 - 1.0) * 0.90);
 					float oct_w = ((oct == 0) ? 1.0 : 0.78) * nyquist * pinpoint;
 					sun_sparkle += pow(max(dot(facet, h_sun), 0.0), 22.0) * oct_w;
-					lamp_sparkle += pow(max(dot(facet, h_lamp), 0.0), 18.0) * oct_w;
+					if (lamp_near > 0.005) {
+						lamp_sparkle += pow(max(dot(facet, h_lamp), 0.0), 18.0) * oct_w;
+					}
 				}
 			}
 		}
 	}
 
 	float glint_base = glint_strength * snow_mask * dist_fade * 2.2;
-	float day_glint = sun_sparkle * glint_base * (1.0 - night_ramp * 0.65);
-	float warm_glint = lamp_sparkle * glint_base * lantern_glint_intensity * (0.50 + 0.90 * lamp_w);
-	float glint_sum = clamp(day_glint + warm_glint, 0.0, 2.4);
+	float day_glint = sun_sparkle * glint_base * (1.0 - night_ramp * 0.80);
+	float warm_glint = lamp_sparkle * glint_base * lantern_glint_intensity * lamp_near * lamp_range_att * 1.15;
+	float glint_sum = clamp(day_glint + warm_glint, 0.0, 2.0);
 
 	vec3 final_albedo = mix(base_albedo, shaded_snow, snow_mask);
-	final_albedo += mix(vec3(0.95, 0.98, 1.0), sun_color_world, 0.25) * day_glint * 1.45;
-	final_albedo += lantern_glint_tint * warm_glint * 1.35;
+	// Day/moon snow glint stays in ALBEDO/ROUGHNESS/SPECULAR so Godot shadow maps properly occlude it.
+	final_albedo += mix(vec3(0.95, 0.98, 1.0), sun_color_world, 0.25) * day_glint * 0.85;
+	final_albedo += lantern_glint_tint * warm_glint * 0.90;
 
 	ALBEDO = final_albedo;
-	ROUGHNESS = clamp(mix(base_roughness, eff_snow_rough, snow_mask) - glint_sum * 0.42, 0.05, 1.0);
+	ROUGHNESS = clamp(mix(base_roughness, eff_snow_rough, snow_mask) - glint_sum * 0.36, 0.05, 1.0);
 	METALLIC = mix(base_metal_eff, 0.0, snow_mask);
 	AO = mix(base_ao, 1.0, snow_mask);
-	SPECULAR = mix(0.44, 0.58, snow_mask) + clamp(glint_sum * 0.35, 0.0, 0.42);
+	SPECULAR = mix(0.44, 0.58, snow_mask) + clamp(glint_sum * 0.30, 0.0, 0.38);
 	BACKLIGHT = shaded_snow * (0.07 * snow_mask);
 
 	vec3 base_em = vec3(0.0);
 	if (emission_strength > 0.001) {
 		base_em = emission_color * emission_strength * (1.0 - snow_mask * 0.65);
 	}
-	vec3 warm_glint_em = lantern_glint_tint * warm_glint * 2.1 + vec3(0.95, 0.98, 1.0) * day_glint * 1.15;
+	vec3 warm_glint_em = lantern_glint_tint * warm_glint * 0.65;
 	if (emission_strength > 0.001 || dot(warm_glint_em, warm_glint_em) > 1e-6) {
 		EMISSION = base_em + warm_glint_em;
 	}

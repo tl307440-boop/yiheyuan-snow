@@ -2,7 +2,7 @@
 ## Fast deterministic capture harness for the "颐和园 · 雪" realism pass.
 ##
 ## Usage (real Forward+ window, NOT headless):
-##   D:\godot\Godot_v4.7.2-stable_win64_console.exe --path "D:\godot\颐和园" ^
+##   D:\godot\Godot_v4.8-stable_win64_console.exe --path "D:\godot\颐和园" ^
 ##     --windowed --resolution 1600x900 --script res://scripts/verify/realism_capture.gd -- ^
 ##     --out-dir="D:/godot/颐和园/screenshots/realism" --tag=baseline --preset=0
 
@@ -47,6 +47,8 @@ func _run() -> void:
 		(hud as CanvasLayer).visible = false
 
 	var atmo := _main_scene.get_node_or_null("AtmosphereRig")
+	if atmo != null and atmo.has_method("set_deterministic_capture_mode"):
+		atmo.call("set_deterministic_capture_mode", true)
 	if atmo != null and atmo.has_method("set_preset"):
 		atmo.call("set_preset", _preset, true)
 

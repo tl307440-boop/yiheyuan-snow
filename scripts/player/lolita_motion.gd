@@ -67,6 +67,11 @@ var _skate_grind: bool = false
 var _skate_grind_blend: float = 0.0
 var _skate_grab: float = 0.0
 var _skate_grab_blend: float = 0.0
+var _skate_grab_kind: String = ""
+var _skate_crouch_charge: float = 0.0
+var _skate_press_pitch: float = 0.0
+var _skate_stumble: float = 0.0
+var _skate_revert: float = 0.0
 var _skate_trick_name: String = ""
 var _skate_trick_u: float = 0.0
 var _sit_look_cooldown: float = 4.5
@@ -131,11 +136,21 @@ func set_motion_state(state_name: String, skate_data: Dictionary = {}) -> void:
 		_skate_vel_y = float(skate_data.get("vy", 0.0))
 		_skate_grind = bool(skate_data.get("grind", false))
 		_skate_grab = clampf(float(skate_data.get("grab", 0.0)), 0.0, 1.0)
+		_skate_grab_kind = String(skate_data.get("grab_kind", ""))
+		_skate_crouch_charge = clampf(float(skate_data.get("crouch_charge", 0.0)), 0.0, 1.0)
+		_skate_press_pitch = float(skate_data.get("press_pitch", 0.0))
+		_skate_stumble = clampf(float(skate_data.get("stumble", 0.0)), 0.0, 1.0)
+		_skate_revert = clampf(float(skate_data.get("revert", 0.0)), 0.0, 1.0)
 		_skate_trick_name = String(skate_data.get("trick", ""))
 		_skate_trick_u = clampf(float(skate_data.get("trick_u", 0.0)), 0.0, 1.0)
 	elif state_name != "skate":
 		_skate_grind = false
 		_skate_grab = 0.0
+		_skate_grab_kind = ""
+		_skate_crouch_charge = 0.0
+		_skate_press_pitch = 0.0
+		_skate_stumble = 0.0
+		_skate_revert = 0.0
 		_skate_trick_name = ""
 		_skate_trick_u = 0.0
 
@@ -146,6 +161,8 @@ func trigger_skate_action(action_name: String) -> void:
 	match action_name:
 		"mount":
 			tree.set("parameters/Skate/MountOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
+		"abort_mount":
+			tree.set("parameters/Skate/MountOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_ABORT)
 		"push":
 			tree.set("parameters/Skate/PushOneShot/request", AnimationNodeOneShot.ONE_SHOT_REQUEST_FIRE)
 		"abort_push":
@@ -271,7 +288,7 @@ func update_motion(dt: float, planar_speed: float, seated_weight: float) -> void
 
 	if _has_extras_skate:
 		var carve_pos := clampf(_skate_lean, -1.0, 1.0)
-		var spd_pos := clampf(_skate_speed_norm, 0.0, 1.0)
+		var spd_pos := clampf(maxf(_skate_speed_norm, _skate_crouch_charge * 0.92), 0.0, 1.0)
 		_skate_air_blend = lerpf(_skate_air_blend, 1.0 if (_skate_air and motion_state == "skate") else 0.0, 1.0 - exp(-12.0 * dt))
 		_skate_grind_blend = lerpf(_skate_grind_blend, 1.0 if (_skate_grind and motion_state == "skate") else 0.0, 1.0 - exp(-15.0 * dt))
 		_skate_grab_blend = lerpf(_skate_grab_blend, _skate_grab if motion_state == "skate" else 0.0, 1.0 - exp(-16.0 * dt))
@@ -727,7 +744,8 @@ func _update_springs(dt: float) -> void:
 
 	# Forward motion / lake wind + 3D vel.y airflow + centrifugal turn sway drive secondary springs
 	var air_w := (1.0 if _skate_air else 0.0) * skate_w
-	var crouch_w := clampf(maxf(_skate_speed_norm * 0.85, _skate_brake) + air_w * 0.65, 0.0, 1.0) * skate_w
+	var press_w := clampf(absf(_skate_press_pitch) / 0.25, 0.0, 1.0) * skate_w
+	var crouch_w := clampf(maxf(_skate_speed_norm * 0.85, _skate_brake) + air_w * 0.65 + _skate_crouch_charge * 0.35 + _skate_stumble * 0.45 + press_w * 0.28, 0.0, 1.0) * skate_w
 	var up_airflow := clampf(-_skate_vel_y * 0.055, -0.06, 0.24) * skate_w
 	var centrifugal_x := clampf(_skate_ang_vel * 0.11, -0.24, 0.24) * skate_w
 
@@ -772,8 +790,10 @@ func _update_springs(dt: float) -> void:
 		var phase_ripple := sin(elapsed * (6.8 + dyn_ratio * 5.0) + atan2(dir2.x, dir2.y) * 2.0) * (0.025 + dyn_ratio * 0.055)
 		var front_crouch_guard := crouch_w * (0.14 if dir2.y < -0.35 else (0.07 if absf(dir2.x) > 0.55 else 0.0))
 		var grab_guard := _skate_grab_blend * (0.34 if dir2.y < -0.25 else (0.22 if absf(dir2.x) > 0.45 else 0.08))
-		var min_flare := (0.05 if skate_w > 0.2 else -0.03) + front_crouch_guard * 0.65 + grab_guard * 0.80
-		var flare := clampf(base_flare + back_billow + wind_push + phase_ripple + front_crouch_guard + grab_guard, min_flare, 0.72 if _skate_grab_blend > 0.1 else 0.38)
+		var press_guard := press_w * (0.14 if absf(dir2.y) > 0.30 else 0.08)
+		var stumble_guard := _skate_stumble * (0.20 if dir2.y < -0.25 else 0.12)
+		var min_flare := (0.05 if skate_w > 0.2 else -0.03) + front_crouch_guard * 0.65 + grab_guard * 0.80 + press_guard * 0.70 + stumble_guard * 0.75
+		var flare := clampf(base_flare + back_billow + wind_push + phase_ripple + front_crouch_guard + grab_guard + press_guard + stumble_guard, min_flare, 0.72 if (_skate_grab_blend > 0.1 or _skate_stumble > 0.1) else 0.42)
 
 		if sit_w > 0.01:
 			var sit_flare := 0.34
@@ -982,6 +1002,80 @@ func _process_modification_with_delta(_delta: float) -> void:
 				_rotate(l_fore_s, Vector3(spin_env * 0.32, 0.0, 0.0))
 			if not r_fore_s.is_empty():
 				_rotate(r_fore_s, Vector3(spin_env * 0.32, 0.0, 0.0))
+
+		# Upper-body-only poses (zero hip/leg/foot modification to keep boot_sole_y locked on deck)
+		if _skate_crouch_charge > 0.02:
+			var sp1_c := _find_bone_name_by_suffix("spine1")
+			if not sp1_c.is_empty():
+				_rotate(sp1_c, Vector3(0.08 * _skate_crouch_charge, 0.0, 0.0))
+
+		if _skate_grab_blend > 0.05 and _skate_air:
+			var gb := _skate_grab_blend
+			match _skate_grab_kind:
+				"melon_grab":
+					var sp2_m := _find_bone_name_by_suffix("spine2")
+					var la_m := _find_bone_name_by_suffix("leftarm")
+					if not sp2_m.is_empty():
+						_rotate(sp2_m, Vector3(0.0, -0.18 * gb, 0.0))
+					if not la_m.is_empty():
+						_rotate(la_m, Vector3(0.20 * gb, 0.0, -0.12 * gb))
+				"nose_grab":
+					var sp1_n := _find_bone_name_by_suffix("spine1")
+					var la_n := _find_bone_name_by_suffix("leftarm")
+					var ra_n := _find_bone_name_by_suffix("rightarm")
+					if not sp1_n.is_empty():
+						_rotate(sp1_n, Vector3(0.16 * gb, 0.0, 0.0))
+					if not la_n.is_empty():
+						_rotate(la_n, Vector3(0.24 * gb, 0.0, 0.0))
+					if not ra_n.is_empty():
+						_rotate(ra_n, Vector3(0.0, 0.0, 0.18 * gb))
+				"tail_grab":
+					var sp1_t := _find_bone_name_by_suffix("spine1")
+					var ra_t := _find_bone_name_by_suffix("rightarm")
+					var la_t := _find_bone_name_by_suffix("leftarm")
+					if not sp1_t.is_empty():
+						_rotate(sp1_t, Vector3(-0.14 * gb, 0.0, 0.0))
+					if not ra_t.is_empty():
+						_rotate(ra_t, Vector3(0.22 * gb, 0.0, 0.0))
+					if not la_t.is_empty():
+						_rotate(la_t, Vector3(0.0, 0.0, -0.18 * gb))
+				_:
+					pass # indy_grab uses base Skate_Grab_Indy untouched
+
+		if absf(_skate_press_pitch) > 0.01:
+			var pw := clampf(absf(_skate_press_pitch) / 0.25, 0.0, 1.0)
+			var sp_p := _find_bone_name_by_suffix("spine")
+			var sp1_p := _find_bone_name_by_suffix("spine1")
+			var la_p := _find_bone_name_by_suffix("leftarm")
+			var ra_p := _find_bone_name_by_suffix("rightarm")
+			if not sp_p.is_empty():
+				_rotate(sp_p, Vector3(-0.30 * _skate_press_pitch, 0.0, 0.0))
+			if not sp1_p.is_empty():
+				_rotate(sp1_p, Vector3(-0.25 * _skate_press_pitch, 0.0, 0.0))
+			if not la_p.is_empty():
+				_rotate(la_p, Vector3(0.0, 0.0, -0.20 * pw))
+			if not ra_p.is_empty():
+				_rotate(ra_p, Vector3(0.0, 0.0, 0.20 * pw))
+
+		if _skate_stumble > 0.02:
+			var st_env := sin(_skate_stumble * PI)
+			var sp_st := _find_bone_name_by_suffix("spine")
+			var la_st := _find_bone_name_by_suffix("leftarm")
+			var ra_st := _find_bone_name_by_suffix("rightarm")
+			var hd_st := _find_bone_name_by_suffix("head")
+			if not sp_st.is_empty():
+				_rotate(sp_st, Vector3(0.18 * st_env, 0.0, 0.0))
+			if not la_st.is_empty():
+				_rotate(la_st, Vector3(0.0, 0.0, -0.38 * st_env))
+			if not ra_st.is_empty():
+				_rotate(ra_st, Vector3(0.0, 0.0, 0.38 * st_env))
+			if not hd_st.is_empty():
+				_rotate(hd_st, Vector3(0.08 * st_env, 0.0, 0.0))
+
+		if _skate_revert > 0.02:
+			var sp2_rv := _find_bone_name_by_suffix("spine2")
+			if not sp2_rv.is_empty():
+				_rotate(sp2_rv, Vector3(0.0, 0.18 * _skate_revert, 0.0))
 
 	# Fallback procedural seated posture ONLY if external Sit_* animation library is missing
 	if sitting > 0.005 and not _has_extras_sit:

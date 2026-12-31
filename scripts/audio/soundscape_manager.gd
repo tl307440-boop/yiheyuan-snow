@@ -32,6 +32,8 @@ var _skate_carve_stream: AudioStream
 var _skate_grind_stream: AudioStream
 var _skate_djump_stream: AudioStream
 var _skate_land_stream: AudioStream
+var _penta_streams: Array[AudioStream] = []
+var _penta_harmonic_stream: AudioStream
 
 var _wind_player: AudioStreamPlayer
 var _hush_player: AudioStreamPlayer
@@ -40,6 +42,9 @@ var _skate_glide_player: AudioStreamPlayer
 var _skate_carve_player: AudioStreamPlayer
 var _skate_grind_player: AudioStreamPlayer
 var _skate_sfx_player: AudioStreamPlayer
+var _trick_sfx_player: AudioStreamPlayer
+var _chord_players: Array[AudioStreamPlayer] = []
+var _chord_cursor: int = 0
 var _step_players: Array[AudioStreamPlayer] = []
 var _step_pool_cursor: int = 0
 var _ui_player: AudioStreamPlayer
@@ -60,6 +65,10 @@ var _skate_carve_lpf: AudioEffectLowPassFilter
 var _skate_djump_count: int = 0
 var _skate_land_count: int = 0
 var _skate_ollie_count: int = 0
+var _skate_catch_count: int = 0
+var _skate_bank_count: int = 0
+var _skate_stumble_count: int = 0
+var _skate_gap_count: int = 0
 var _last_skate_surface: String = "snow"
 
 var _target_shelter: float = 0.0
@@ -303,7 +312,8 @@ func update_skate_audio(
 	edging: float,
 	braking: bool,
 	surface_kind: String,
-	delta: float
+	delta: float,
+	pressing: bool = false
 ) -> void:
 	_last_skate_surface = surface_kind
 	var w := 1.0 - exp(-12.0 * maxf(delta, 0.005))
@@ -324,8 +334,10 @@ func update_skate_audio(
 		elif not glide_on and _skate_glide_player.playing and _skate_glide_player.volume_db < -68.0:
 			_skate_glide_player.stop()
 
-	# 2. High-freq edge carve/scrape track (lat_slip + edging + braking -> volume & LPF cutoff)
+	# 2. High-freq edge carve/scrape track (lat_slip + edging + braking + subtle press whisper)
 	var carve_intensity := clampf(absf(lat_slip) / 1.45 + edging * 0.45 + (0.75 if braking else 0.0), 0.0, 1.5)
+	if pressing and grounded:
+		carve_intensity = maxf(carve_intensity, 0.36)
 	var carve_n := clampf(carve_intensity / 1.25, 0.0, 1.0)
 	var carve_on := active and grounded and not grinding and speed > 0.35
 	if _skate_carve_player != null:
@@ -387,6 +399,87 @@ func play_skate_ollie(surface_kind: String) -> void:
 	_skate_sfx_player.play()
 
 
+func play_skate_catch() -> void:
+	_skate_catch_count += 1
+	if _trick_sfx_player == null or _snow_pack_stream == null:
+		return
+	_trick_sfx_player.stream = _snow_pack_stream
+	_trick_sfx_player.pitch_scale = _rng.randf_range(1.56, 1.66)
+	_trick_sfx_player.volume_db = -10.5
+	_trick_sfx_player.play()
+
+
+func play_skate_stumble() -> void:
+	_skate_stumble_count += 1
+	var s := _skate_land_stream if _skate_land_stream != null else _snow_pack_stream
+	if _trick_sfx_player == null or s == null:
+		return
+	_trick_sfx_player.stream = s
+	_trick_sfx_player.pitch_scale = _rng.randf_range(0.72, 0.78)
+	_trick_sfx_player.volume_db = -7.5
+	_trick_sfx_player.play()
+
+
+func play_skate_combo_bank(_points: int, trick_count: int, flow_ready: bool = false) -> void:
+	_skate_bank_count += 1
+	if _penta_streams.size() < 5 or _chord_players.is_empty():
+		return
+	var voices: Array[AudioStream] = []
+	var base_db := -11.0
+	if trick_count <= 1:
+		voices = [_penta_streams[0]]
+		base_db = -11.0
+	elif trick_count == 2:
+		voices = [_penta_streams[0], _penta_streams[3]]
+		base_db = -10.0
+	elif trick_count <= 4 and not flow_ready:
+		voices = [_penta_streams[0], _penta_streams[2], _penta_streams[3]]
+		base_db = -9.5
+	else:
+		voices = [_penta_streams[0], _penta_streams[2], _penta_streams[3]]
+		if _penta_harmonic_stream != null:
+			voices.append(_penta_harmonic_stream)
+		base_db = -8.5
+	for i in range(voices.size()):
+		var st := voices[i]
+		if st == null:
+			continue
+		if i == 0 or not is_inside_tree():
+			_play_chord_voice(st, 1.0, base_db)
+		else:
+			var delay := float(i) * 0.045
+			var db_cap := base_db - float(i) * 0.5
+			var st_cap := st
+			get_tree().create_timer(delay).timeout.connect(func() -> void:
+				if is_inside_tree():
+					_play_chord_voice(st_cap, 1.0, db_cap)
+			)
+
+
+func play_skate_gap() -> void:
+	_skate_gap_count += 1
+	if _penta_streams.size() < 5 or _chord_players.is_empty():
+		return
+	_play_chord_voice(_penta_streams[3], 1.0, -8.0)
+	if _penta_harmonic_stream != null and is_inside_tree():
+		var h := _penta_harmonic_stream
+		get_tree().create_timer(0.055).timeout.connect(func() -> void:
+			if is_inside_tree():
+				_play_chord_voice(h, 1.0, -8.0)
+		)
+
+
+func _play_chord_voice(stream: AudioStream, pitch: float, db: float) -> void:
+	if stream == null or _chord_players.is_empty():
+		return
+	var asp := _chord_players[_chord_cursor]
+	_chord_cursor = (_chord_cursor + 1) % _chord_players.size()
+	asp.stream = stream
+	asp.pitch_scale = pitch
+	asp.volume_db = db
+	asp.play()
+
+
 func get_skate_audio_telemetry() -> Dictionary:
 	return {
 		"glide_active": _skate_glide_player != null and _skate_glide_player.playing,
@@ -402,8 +495,13 @@ func get_skate_audio_telemetry() -> Dictionary:
 		"djump_count": _skate_djump_count,
 		"land_count": _skate_land_count,
 		"ollie_count": _skate_ollie_count,
+		"catch_count": _skate_catch_count,
+		"bank_count": _skate_bank_count,
+		"stumble_count": _skate_stumble_count,
+		"gap_count": _skate_gap_count,
 		"surface": _last_skate_surface,
 		"assets_ready": _skate_glide_stream != null and _skate_carve_stream != null and _skate_grind_stream != null and _skate_djump_stream != null and _skate_land_stream != null,
+		"penta_assets_ready": _penta_streams.size() == 5 and _penta_harmonic_stream != null,
 	}
 
 
@@ -452,6 +550,19 @@ func _load_audio_assets() -> void:
 	_skate_grind_stream = _load_wav_disk_first("res://assets/audio/skate/grind_marble_loop.wav", true)
 	_skate_djump_stream = _load_wav_disk_first("res://assets/audio/skate/double_jump_whoosh.wav", false)
 	_skate_land_stream = _load_wav_disk_first("res://assets/audio/skate/land_snow_thud.wav", false)
+
+	_penta_streams.clear()
+	for fn in [
+		"penta_0_C5.wav",
+		"penta_1_D5.wav",
+		"penta_2_E5.wav",
+		"penta_3_G5.wav",
+		"penta_4_A5.wav",
+	]:
+		var ps := _load_wav_disk_first("res://assets/audio/p2/" + fn, false)
+		if ps != null:
+			_penta_streams.append(ps)
+	_penta_harmonic_stream = _load_wav_disk_first("res://assets/audio/p2/penta_5_C6_harmonic.wav", false)
 
 	_ice_creaks.clear()
 	for i in range(1, 3):
@@ -523,6 +634,19 @@ func _build_players() -> void:
 	_skate_sfx_player.name = "SkateSfxPlayer"
 	_skate_sfx_player.bus = "Master"
 	add_child(_skate_sfx_player)
+
+	_trick_sfx_player = AudioStreamPlayer.new()
+	_trick_sfx_player.name = "SkateTrickSfxPlayer"
+	_trick_sfx_player.bus = "Master"
+	add_child(_trick_sfx_player)
+
+	_chord_players.clear()
+	for i in range(4):
+		var cp := AudioStreamPlayer.new()
+		cp.name = "SkateChordPlayer_%d" % i
+		cp.bus = "Master"
+		add_child(cp)
+		_chord_players.append(cp)
 
 	_step_players.clear()
 	for i in range(3):

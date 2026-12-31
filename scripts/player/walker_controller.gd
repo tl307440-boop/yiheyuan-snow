@@ -81,6 +81,7 @@ var _spring_target: float = 0.0
 var _free_look: bool = false
 var _body_yaw: float = 0.0
 var _look_yaw_offset: float = 0.0
+var _grind_cam_yaw_off: float = 0.0
 var _camera_roll: float = 0.0
 var _fov_target: float = 60.0
 var _trick_camera: bool = false
@@ -218,7 +219,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 				get_viewport().set_input_as_handled()
 		elif mb.button_index == MOUSE_BUTTON_RIGHT:
-			_rmb_dragging = mb.pressed
+			if mb.pressed and _skate != null and _skate.is_airborne():
+				_rmb_dragging = false
+			else:
+				_rmb_dragging = mb.pressed
 
 	elif event is InputEventMouseMotion:
 		var mm := event as InputEventMouseMotion
@@ -510,10 +514,22 @@ func _update_look_damping(delta: float) -> void:
 		if is_third_person and _skate != null and _skate.is_skating():
 			_body_yaw = lerp_angle(_body_yaw, _skate.heading_yaw, 1.0 - exp(-6.5 * delta))
 			rotation.y = _body_yaw
+			var target_grind_yaw := 0.0
+			if _skate.is_grinding():
+				var open_w := _skate.get_grind_open_side()
+				var side_sign := -1.0
+				if open_w.length_squared() > 0.01:
+					var rider_right := Basis(Vector3.UP, _skate.heading_yaw).x
+					var dot_r := open_w.dot(rider_right)
+					if absf(dot_r) > 0.05:
+						side_sign = 1.0 if dot_r > 0.0 else -1.0
+				target_grind_yaw = side_sign * deg_to_rad(16.0)
+			_grind_cam_yaw_off = lerpf(_grind_cam_yaw_off, target_grind_yaw, 1.0 - exp(-7.5 * delta))
 			_look_yaw_offset = wrapf(_current_yaw - _body_yaw, -PI, PI)
 			if _head_pivot != null:
-				_head_pivot.rotation.y = _look_yaw_offset
+				_head_pivot.rotation.y = _look_yaw_offset + _grind_cam_yaw_off
 		else:
+			_grind_cam_yaw_off = lerpf(_grind_cam_yaw_off, 0.0, 1.0 - exp(-9.0 * delta))
 			_body_yaw = _current_yaw
 			_look_yaw_offset = 0.0
 			rotation.y = _current_yaw
@@ -842,7 +858,7 @@ func _update_visual_decouple(delta: float) -> void:
 	_visual_world_y = lerpf(_visual_world_y, global_position.y, 1.0 - exp(-y_rate * delta))
 
 	var board_local_yaw := wrapf(
-		_skate.heading_yaw + _skate.get_brake_yaw_visual() + _skate.get_air_spin_yaw() + _skate.get_grind_board_yaw() - rotation.y,
+		_skate.heading_yaw + _skate.get_brake_yaw_visual() + _skate.get_air_spin_yaw() + _skate.get_revert_yaw_visual() + _skate.get_grind_board_yaw() - rotation.y,
 		-PI, PI
 	)
 	var target_slope_pitch := 0.0
@@ -866,6 +882,10 @@ func _update_visual_decouple(delta: float) -> void:
 				var ty: float = (h_t["position"] as Vector3).y
 				target_slope_pitch = clampf(atan2(ny - ty, 0.80), deg_to_rad(-26.0), deg_to_rad(26.0))
 				target_slope_lift = clampf((ny + ty) * 0.5 - global_position.y, 0.0, 0.14)
+		var press_pitch := _skate.get_press_pitch_rad()
+		if absf(press_pitch) > 0.001:
+			target_slope_pitch = clampf(target_slope_pitch + press_pitch, deg_to_rad(-26.0), deg_to_rad(26.0))
+			target_slope_lift += sin(absf(press_pitch)) * 0.36
 
 	var s_w := 1.0 - exp(-16.0 * delta)
 	_visual_slope_pitch = lerpf(_visual_slope_pitch, target_slope_pitch, s_w)
@@ -1871,7 +1891,7 @@ func _skate_shoulder_offset() -> float:
 				var dot_r := open_w.dot(cam_right)
 				if absf(dot_r) > 0.05:
 					side_sign = 1.0 if dot_r > 0.0 else -1.0
-			return side_sign * 1.18
+			return side_sign * 1.22
 		return 0.72
 	return third_person_shoulder_offset
 
@@ -1900,7 +1920,7 @@ func _apply_view_camera_offset(delta: float = 1.0) -> void:
 		target_x = _skate_shoulder_offset()
 		if _skate != null and _skate.is_skating():
 			target_z = clampf(_skate.get_planar_speed() * 0.028, 0.0, 0.14)
-			target_y = -0.36
+			target_y = -0.22 if _skate.is_grinding() else -0.36
 	else:
 		# Sit the first-person lens in front of the face; looking down needs a bit more clearance.
 		target_z = -0.34 if _current_pitch < deg_to_rad(-28.0) else -0.26

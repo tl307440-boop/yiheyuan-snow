@@ -15,16 +15,24 @@ signal carve_changed(lean_ratio: float)
 signal skate_mounted(from_runup: bool)
 signal skate_dismounted()
 signal ribbon_toast_requested(text: String, accent: Color)
+signal combo_changed()
+signal combo_landed(points: int, trick_count: int)
+signal combo_stumbled(lost_points: int, reason: String)
+signal balance_changed(kind: String, value: float, active: bool)
+signal auto_revert_started(spin_deg: float)
+signal stumbled(reason: String)
+signal flow_ready_changed(ready: bool)
 
-enum Mode { WALK, MOUNTING, GLIDE, JUMP_1, TRICK, COAST_OFF, GRIND, DISMOUNTING }
+enum Mode { WALK, MOUNTING, GLIDE, JUMP_1, TRICK, COAST_OFF, GRIND, DISMOUNTING, PRESS, STUMBLE }
 enum SubState { NONE, SKATE_GROUND, SKATE_AIR, SKATE_GRIND }
 
 const ICE_GROUP := "ice_surface"
 const GRIND_GROUP := "ice_grind_rail"
 const PROMPT_MOUNT := "[R] 踏上雪地滑板"
-const PROMPT_DISMOUNT := "[R] 下板  ·  [W] 蹬雪  ·  [A/D] 压弯  ·  [S] 刹停  ·  [Space] 跳跃"
-const PROMPT_AIR := "[Space] 二段跳  ·  [Q] 360°转体  ·  [E] 尖翻  ·  [F] 抓板"
-const PROMPT_GRIND := "[Space] 跳离石栏  ·  [R] 下板"
+const PROMPT_DISMOUNT := "[W]蹬雪 [A/D]压弯 [S]刹 [Ctrl]压板 [Space]跳 [R]下板"
+const PROMPT_AIR := "[Space]二段跳 [LMB/E]翻板 [RMB/F]抓板 [A/D]空转 [Q]360°"
+const PROMPT_GRIND := "[A/D]平衡 [A/D+Space]方向跳离 [R]下板"
+const PROMPT_PRESS := "[W/S]压板平衡 [Space]衔接起跳 [R]下板"
 
 const SNOWSKATE_GLB := "res://TripoModels/Snowskate/Snowskate.glb"
 const SNOWSKATE_FALLBACK_GLB := "res://assets/models/props/Snowskate.glb"
@@ -34,6 +42,8 @@ const IceSurface := preload("res://scripts/world/ice_surface_query.gd")
 const GrindRailScript := preload("res://scripts/world/grind_rail.gd")
 const SnowTrailPainterScript := preload("res://scripts/player/snow_trail_painter.gd")
 const IceRibbonDrawerScript := preload("res://scripts/player/ice_ribbon_drawer.gd")
+const SkateTricksScript := preload("res://scripts/player/skate_tricks.gd")
+const SkateComboTrackerScript := preload("res://scripts/player/skate_combo_tracker.gd")
 
 const SNOWSKATE_DECK_Y := 0.024
 const STANCE_YAW_RAD := -0.95993109 # -55 deg: 55-deg standard duck snowboard stance, left foot leads nose (-Z)
@@ -87,8 +97,14 @@ const SURFACE_PARAMS := {
 @export var perfect_boost: float = 1.12
 @export var perfect_boost_seconds: float = 1.4
 @export var coyote_seconds: float = 0.12
+@export var casual_assist: bool = false
+@export var max_ollie_charge_seconds: float = 0.25
+@export var max_ollie_charge_mul: float = 1.18
+@export var stumble_seconds: float = 0.45
+@export var revert_seconds: float = 0.35
 
 var walker: WalkerController
+var combo: SkateComboTrackerScript
 var mode: Mode = Mode.WALK
 var sub_state: SubState = SubState.NONE
 var on_ice: bool = false
@@ -145,18 +161,31 @@ var _trick_dur: float = 0.62
 var _air_spin_yaw: float = 0.0
 var _spin_start_yaw: float = 0.0
 var _spin_target_yaw: float = 0.0
+var _used_assisted_spin: bool = false
+var _air_spin_accum_deg: float = 0.0
 var _board_flip_roll: float = 0.0
 var _flip_start_roll: float = 0.0
 var _flip_target_roll: float = 0.0
+var _board_flip_yaw: float = 0.0
+var _flip_start_yaw: float = 0.0
+var _flip_target_yaw: float = 0.0
+var _flip_busy_left: float = 0.0
+var _flip_drop_amp: float = 0.10
 var _board_flip_drop: float = 0.0
 var _grab_blend: float = 0.0
 var _grab_hold_left: float = 0.0
+var _grab_kind: String = ""
+var _grab_idx: int = -1
+var _grab_input_held: bool = false
+var _grab_min_left: float = 0.0
+var _grab_source_mouse: bool = false
 var _auto_leveling: bool = false
 var _air_height_above_ground: float = 0.0
 var _djump_ring_left: float = 0.0
 var _land_burst_left: float = 0.0
 var _last_land_auto_leveled: bool = false
 var _last_land_touch_err: float = 0.0
+var _last_land_quality: String = "clean"
 var _hang_left: float = 0.0
 var _coast_left: float = 0.0
 var _boost_left: float = 0.0
@@ -175,11 +204,52 @@ var _grind_sign: float = 1.0
 var _grind_speed: float = 3.4
 var _grind_cooldown: float = 0.0
 var _grind_board_yaw: float = 0.0
+var _grind_kind: String = "boardslide"
+var _grind_target_yaw: float = deg_to_rad(85.0)
+var _grind_idx: int = -1
+var _grind_bal: float = 0.0
+var _grind_bal_v: float = 0.0
+var _grind_t: float = 0.0
+var _press_kind: String = ""
+var _press_idx: int = -1
+var _press_pitch_rad: float = 0.0
+var _press_bal: float = 0.0
+var _press_bal_v: float = 0.0
+var _press_t: float = 0.0
+var _press_via_ctrl: bool = false
+var _revert_left: float = 0.0
+var _revert_start_yaw: float = 0.0
+var _revert_yaw_visual: float = 0.0
+var _stumble_left: float = 0.0
+var _stumble_reason: String = ""
+var _was_climbing_ramp: bool = false
+var _now: float = 0.0
+var _buf: Dictionary = {"flip": -1.0, "grab": -1.0, "grind": -1.0}
+var _dir_hist: Array = []
+var _crouch_charging: bool = false
+var _crouch_charge_t: float = 0.0
+var _pending_ollie_charge: float = 0.0
 var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
 	_rng.randomize()
+	combo = SkateComboTrackerScript.new()
+	combo.combo_changed.connect(func() -> void:
+		combo_changed.emit()
+	)
+	combo.combo_landed.connect(func(pts: int, cnt: int, _best: bool) -> void:
+		combo_landed.emit(pts, cnt)
+		var sc_cb := _get_soundscape()
+		if sc_cb != null and sc_cb.has_method("play_skate_combo_bank"):
+			sc_cb.call("play_skate_combo_bank", pts, cnt, combo.flow_ready)
+	)
+	combo.combo_stumbled.connect(func(lost: int, reason: String) -> void:
+		combo_stumbled.emit(lost, reason)
+	)
+	combo.flow_ready_changed.connect(func(ready: bool) -> void:
+		flow_ready_changed.emit(ready)
+	)
 	walker = get_parent() as WalkerController
 	_ensure_nodes()
 	_build_board_visual()
@@ -224,6 +294,7 @@ func get_last_land_info() -> Dictionary:
 	return {
 		"auto_leveled": _last_land_auto_leveled,
 		"touch_err": _last_land_touch_err,
+		"quality": _last_land_quality,
 		"burst_active": _land_burst_left > 0.0 or (_burst != null and _burst.emitting),
 	}
 
@@ -232,8 +303,60 @@ func get_air_spin_yaw() -> float:
 	return _air_spin_yaw
 
 
+func get_revert_yaw_visual() -> float:
+	return _revert_yaw_visual
+
+
+func get_press_pitch_rad() -> float:
+	return _press_pitch_rad
+
+
+func get_combo_tracker() -> SkateComboTrackerScript:
+	return combo
+
+
+func is_pressing() -> bool:
+	return mode == Mode.PRESS
+
+
+func is_stumbling() -> bool:
+	return mode == Mode.STUMBLE
+
+
+func get_stumble_reason() -> String:
+	return _stumble_reason
+
+
+func get_grind_kind() -> String:
+	return _grind_kind
+
+
 func get_grind_board_yaw() -> float:
 	return _grind_board_yaw
+
+
+func get_active_rail_id() -> String:
+	if _active_grind_rail != null and is_instance_valid(_active_grind_rail):
+		return _active_grind_rail.rail_id
+	return ""
+
+
+func notify_pentatonic_lantern(note_name: String, _lantern_combo: int, harmonic_played: bool) -> void:
+	if not is_skating() or combo == null or mode == Mode.STUMBLE:
+		return
+	var cn_map := {"C": "宫", "D": "商", "E": "角", "G": "徵", "A": "羽"}
+	var cn_note := String(cn_map.get(note_name, note_name))
+	combo.begin_trick("penta_%s" % note_name, "冰灯·%s" % cn_note, 180 if harmonic_played else 90)
+	if mode == Mode.GLIDE:
+		combo.start_bank_window()
+
+
+func notify_named_gap(gap_id: String, gap_name: String, points: int) -> void:
+	if not is_skating() or combo == null or mode == Mode.STUMBLE:
+		return
+	combo.begin_trick("gap_%s" % gap_id, "飞跃·%s" % gap_name, points)
+	if mode == Mode.GLIDE:
+		combo.start_bank_window()
 
 
 func get_grind_open_side() -> Vector3:
@@ -332,12 +455,22 @@ func get_pose_state() -> Dictionary:
 		"trick_dur": _trick_dur,
 		"trick_u": clampf(_trick_t / maxf(_trick_dur, 0.01), 0.0, 1.0) if not _trick_name.is_empty() else 0.0,
 		"grab": _grab_blend,
+		"grab_kind": _grab_kind,
 		"spin_yaw": _air_spin_yaw,
 		"board_flip": _board_flip_roll,
+		"board_flip_yaw": _board_flip_yaw,
 		"double_jump_used": _double_jump_used,
 		"auto_leveling": _auto_leveling,
 		"air_height": _air_height_above_ground,
 		"grind_rail_id": _active_grind_rail.rail_id if _active_grind_rail != null else "",
+		"grind_kind": _grind_kind if mode == Mode.GRIND else "",
+		"crouch_charge": clampf(_crouch_charge_t / maxf(max_ollie_charge_seconds, 0.05), 0.0, 1.0) if _crouch_charging else 0.0,
+		"press_pitch": _press_pitch_rad,
+		"press_kind": _press_kind if mode == Mode.PRESS else "",
+		"stumble": clampf(_stumble_left / maxf(stumble_seconds, 0.05), 0.0, 1.0) if mode == Mode.STUMBLE else 0.0,
+		"revert": clampf(_revert_left / maxf(revert_seconds, 0.05), 0.0, 1.0) if _revert_left > 0.0 else 0.0,
+		"combo_score": combo.combo_score() if combo != null else 0,
+		"combo_mult": combo.multiplier() if combo != null else 0,
 		"lean": lean_ratio,
 		"carve": lean_ratio,
 		"braking": braking,
@@ -360,15 +493,65 @@ func get_pose_state() -> Dictionary:
 func handle_unhandled_input(event: InputEvent) -> bool:
 	if walker == null:
 		return false
+	# Always allow grab button releases so input state never sticks across state/mode changes
+	if event is InputEventMouseButton:
+		var mb_rel := event as InputEventMouseButton
+		if mb_rel.button_index == MOUSE_BUTTON_RIGHT and not mb_rel.pressed:
+			if _grab_source_mouse:
+				_grab_input_held = false
+				_grab_source_mouse = false
+	elif event is InputEventKey:
+		var k_rel := event as InputEventKey
+		if (k_rel.keycode == KEY_F or k_rel.physical_keycode == KEY_F) and not k_rel.pressed:
+			if not _grab_source_mouse:
+				_grab_input_held = false
+		if (k_rel.keycode == KEY_SPACE or k_rel.physical_keycode == KEY_SPACE) and not k_rel.pressed:
+			if _crouch_charging:
+				_crouch_charging = false
+				_pending_ollie_charge = clampf(_crouch_charge_t / maxf(max_ollie_charge_seconds, 0.05), 0.0, 1.0)
+				_crouch_charge_t = 0.0
+				_jump_buffer = 0.14
+				return true
+
 	if _ice_ribbon != null and _ice_ribbon.handle_unhandled_input(event, is_on_ice_for_ribbon(), _is_photo_mode_active()):
 		return true
 	if not walker.is_movement_enabled:
 		return false
 	if _blocked_by_other_interact():
 		return false
+
+	var is_air := sub_state == SubState.SKATE_AIR or mode == Mode.JUMP_1 or mode == Mode.TRICK
+
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and is_air and mode != Mode.WALK and mode != Mode.MOUNTING and mode != Mode.DISMOUNTING:
+			if mb.button_index == MOUSE_BUTTON_LEFT:
+				_buf["flip"] = _now
+				_try_consume_air_trick_buffers()
+				return true
+			if mb.button_index == MOUSE_BUTTON_RIGHT:
+				_grab_input_held = true
+				_grab_source_mouse = true
+				_buf["grab"] = _now
+				_try_consume_air_trick_buffers()
+				return true
+
 	if event is InputEventKey and event.pressed and not event.echo:
 		var key := event as InputEventKey
-		var is_skate_key := (key.keycode == KEY_R or key.physical_keycode == KEY_R) or event.is_action_pressed("interact_skate")
+		var kc := key.keycode
+		var pkc := key.physical_keycode
+		# Record directional taps for sequence detection (Press / Flow Special)
+		if mode != Mode.WALK:
+			if kc == KEY_W or pkc == KEY_W or kc == KEY_UP:
+				_push_dir_hist("up")
+			elif kc == KEY_S or pkc == KEY_S or kc == KEY_DOWN:
+				_push_dir_hist("down")
+			elif kc == KEY_A or pkc == KEY_A or kc == KEY_LEFT:
+				_push_dir_hist("left")
+			elif kc == KEY_D or pkc == KEY_D or kc == KEY_RIGHT:
+				_push_dir_hist("right")
+
+		var is_skate_key := (kc == KEY_R or pkc == KEY_R) or event.is_action_pressed("interact_skate")
 		if is_skate_key:
 			if mode == Mode.WALK and can_skate_here and not _is_near_snowman():
 				try_mount()
@@ -376,16 +559,97 @@ func handle_unhandled_input(event: InputEvent) -> bool:
 			if mode != Mode.WALK and mode != Mode.DISMOUNTING:
 				begin_dismount()
 				return true
-		if (key.keycode == KEY_SPACE or key.physical_keycode == KEY_SPACE) and mode != Mode.WALK and mode != Mode.MOUNTING and mode != Mode.DISMOUNTING:
-			_jump_buffer = 0.12
+		if (kc == KEY_SPACE or pkc == KEY_SPACE) and mode != Mode.WALK and mode != Mode.MOUNTING and mode != Mode.DISMOUNTING:
+			if mode == Mode.STUMBLE:
+				return true
+			if mode == Mode.GRIND or mode == Mode.PRESS or is_air:
+				_jump_buffer = 0.14
+				_pending_ollie_charge = 0.0
+				_crouch_charging = false
+				return true
+			# Grounded: start crisp light crouch charge (upper cap 0.25s, fires on release)
+			_crouch_charging = true
+			_crouch_charge_t = 0.0
 			return true
-		if sub_state == SubState.SKATE_AIR or mode == Mode.JUMP_1 or mode == Mode.TRICK:
-			if key.keycode == KEY_Q or key.physical_keycode == KEY_Q:
+		if is_air and mode != Mode.WALK and mode != Mode.MOUNTING and mode != Mode.DISMOUNTING:
+			if kc == KEY_Q or pkc == KEY_Q:
 				return trigger_air_trick("spin_360")
-			if key.keycode == KEY_E or key.physical_keycode == KEY_E:
-				return trigger_air_trick("kickflip")
-			if key.keycode == KEY_F or key.physical_keycode == KEY_F:
-				return trigger_air_trick("indy_grab")
+			if kc == KEY_E or pkc == KEY_E:
+				_buf["flip"] = _now
+				_try_consume_air_trick_buffers()
+				return true
+			if kc == KEY_F or pkc == KEY_F:
+				_grab_input_held = true
+				_grab_source_mouse = false
+				_buf["grab"] = _now
+				_try_consume_air_trick_buffers()
+				return true
+	return false
+
+
+func _push_dir_hist(d: String) -> void:
+	_dir_hist.append([d, _now])
+	while _dir_hist.size() > 6:
+		_dir_hist.pop_front()
+
+
+func _buffered(k: String, window: float = 0.16) -> bool:
+	var t := float(_buf.get(k, -1.0))
+	if t >= 0.0 and _now - t <= window:
+		_buf[k] = -1.0
+		return true
+	return false
+
+
+func _peek_buffered(k: String, window: float = 0.16) -> bool:
+	var t := float(_buf.get(k, -1.0))
+	return t >= 0.0 and _now - t <= window
+
+
+func _check_dir_seq(a: String, b: String, window: float = 0.24) -> bool:
+	var n := _dir_hist.size()
+	if n < 2:
+		return false
+	var last: Array = _dir_hist[n - 1]
+	var prev: Array = _dir_hist[n - 2]
+	if String(last[0]) == b and String(prev[0]) == a and _now - float(prev[1]) <= window and _now - float(last[1]) <= 0.16:
+		_dir_hist.clear()
+		return true
+	return false
+
+
+func _recent_dir_seq(a: String, b: String, window: float = 0.55) -> bool:
+	var n := _dir_hist.size()
+	for i in range(n - 1):
+		if String(_dir_hist[i][0]) == a and String(_dir_hist[i + 1][0]) == b and _now - float(_dir_hist[i][1]) <= window:
+			return true
+	return false
+
+
+func _resolve_input_dir() -> String:
+	var v := _move_axis()
+	if v.length() < 0.45:
+		return ""
+	if absf(v.x) > absf(v.y):
+		return "right" if v.x > 0.0 else "left"
+	return "up" if v.y < 0.0 else "down"
+
+
+func _try_consume_air_trick_buffers() -> bool:
+	if _auto_leveling or _flip_busy_left > 0.0:
+		return false
+	# Special trick when Flow meter is full: Left, Right + Flip
+	if combo != null and combo.flow_ready and _peek_buffered("flip", 0.16) and _recent_dir_seq("left", "right", 0.55):
+		_buffered("flip", 0.16)
+		combo.consume_flow()
+		_dir_hist.clear()
+		return trigger_air_trick(String(SkateTricksScript.SPECIAL["id"]))
+	if _buffered("flip", 0.16):
+		var finfo: Dictionary = SkateTricksScript.resolve_flip(_resolve_input_dir())
+		return trigger_air_trick(String(finfo["id"]))
+	if _buffered("grab", 0.16):
+		var ginfo: Dictionary = SkateTricksScript.resolve_grab(_resolve_input_dir())
+		return trigger_air_trick(String(ginfo["id"]))
 	return false
 
 
@@ -405,20 +669,45 @@ func trigger_air_trick(trick_id: String) -> bool:
 	if _air_trick_count == 0:
 		walker.velocity.y = maxf(walker.velocity.y, 0.0) + 1.15
 	_air_trick_count += 1
-	match trick_id:
-		"spin_360":
-			_trick_dur = 0.62
-			_spin_start_yaw = _air_spin_yaw
-			_spin_target_yaw = roundf(_air_spin_yaw / TAU) * TAU + TAU
-		"kickflip":
-			_trick_dur = 0.56
-			_flip_start_roll = _board_flip_roll
-			_flip_target_roll = roundf(_board_flip_roll / TAU) * TAU + TAU
-		"indy_grab":
-			_trick_dur = 0.68
-			_grab_hold_left = 0.58
-		_:
-			_trick_dur = 0.58
+
+	var flip_info: Dictionary = SkateTricksScript.resolve_flip_by_id(trick_id)
+	var grab_info: Dictionary = SkateTricksScript.resolve_grab_by_id(trick_id)
+
+	if trick_id == "spin_360":
+		_used_assisted_spin = true
+		_trick_dur = float(SkateTricksScript.SPIN_ASSISTED["dur"])
+		_spin_start_yaw = _air_spin_yaw
+		_spin_target_yaw = roundf(_air_spin_yaw / TAU) * TAU + TAU
+		_grab_kind = ""
+		_grab_idx = -1
+		_grab_min_left = 0.0
+		if combo != null:
+			combo.begin_trick(trick_id, String(SkateTricksScript.SPIN_ASSISTED["name"]), int(SkateTricksScript.SPIN_ASSISTED["points"]))
+	elif not flip_info.is_empty():
+		_trick_dur = float(flip_info["dur"])
+		_flip_busy_left = _trick_dur * 0.80
+		_flip_drop_amp = absf(float(flip_info["drop"]))
+		_flip_start_roll = _board_flip_roll
+		_flip_target_roll = _board_flip_roll + float(flip_info["roll"])
+		_flip_start_yaw = _board_flip_yaw
+		_flip_target_yaw = _board_flip_yaw + float(flip_info["yaw"])
+		_grab_kind = ""
+		_grab_idx = -1
+		_grab_min_left = 0.0
+		_grab_hold_left = 0.0
+		if combo != null:
+			combo.begin_trick(trick_id, String(flip_info["name"]), int(flip_info["points"]))
+	elif not grab_info.is_empty():
+		_trick_dur = 0.68
+		_grab_kind = trick_id
+		_grab_min_left = 0.38
+		_grab_hold_left = 0.58
+		_flip_busy_left = 0.0
+		if combo != null:
+			_grab_idx = combo.begin_trick(trick_id, String(grab_info["name"]), int(grab_info["points"]))
+	else:
+		_trick_dur = 0.58
+
 	trick_started.emit(_trick_name)
 	_play_oneshot(ICE_CREAK, 0.78, -9.5)
 	if walker.has_method("begin_trick_camera"):
@@ -436,6 +725,7 @@ func physics_tick(delta: float) -> void:
 	if walker.has_method("is_photo_mode_active") and bool(walker.call("is_photo_mode_active")):
 		_refresh_prompt()
 		return
+	_now += delta
 	_update_ice_query(delta)
 	_update_snow_mask()
 	_mount_lock = maxf(0.0, _mount_lock - delta)
@@ -447,6 +737,25 @@ func physics_tick(delta: float) -> void:
 	_grind_cooldown = maxf(0.0, _grind_cooldown - delta)
 	_djump_ring_left = maxf(0.0, _djump_ring_left - delta)
 	_land_burst_left = maxf(0.0, _land_burst_left - delta)
+	var prev_flip_busy := _flip_busy_left
+	_flip_busy_left = maxf(0.0, _flip_busy_left - delta)
+	if prev_flip_busy > 0.0 and _flip_busy_left <= 0.0 and sub_state == SubState.SKATE_AIR:
+		var sc_cat := _get_soundscape()
+		if sc_cat != null and sc_cat.has_method("play_skate_catch"):
+			sc_cat.call("play_skate_catch")
+
+	if _crouch_charging:
+		_crouch_charge_t = minf(_crouch_charge_t + delta, max_ollie_charge_seconds)
+
+	if _revert_left > 0.0:
+		_revert_left = maxf(0.0, _revert_left - delta)
+		var u_rev := 1.0 - (_revert_left / maxf(revert_seconds, 0.01))
+		_revert_yaw_visual = lerpf(_revert_start_yaw, 0.0, smoothstep(0.0, 1.0, u_rev))
+	else:
+		_revert_yaw_visual = 0.0
+
+	if mode != Mode.PRESS:
+		_press_pitch_rad = lerpf(_press_pitch_rad, 0.0, 1.0 - exp(-14.0 * delta))
 
 	var grounded := walker.is_on_floor() or _coyote > 0.0
 	if walker.is_on_floor():
@@ -462,6 +771,8 @@ func physics_tick(delta: float) -> void:
 			_tick_mounting(delta)
 		Mode.GLIDE:
 			_tick_skate_ground(delta, grounded)
+		Mode.PRESS:
+			_tick_press(delta, grounded)
 		Mode.JUMP_1:
 			_tick_air(delta, false)
 		Mode.TRICK:
@@ -470,10 +781,16 @@ func physics_tick(delta: float) -> void:
 			_tick_coast_off(delta)
 		Mode.GRIND:
 			_tick_grind(delta)
+		Mode.STUMBLE:
+			_tick_stumble(delta)
 		Mode.DISMOUNTING:
 			_tick_dismounting(delta)
 		_:
 			pass
+
+	if combo != null:
+		var hold_bank := (_revert_left > 0.0) or mode == Mode.PRESS or mode == Mode.GRIND or sub_state == SubState.SKATE_AIR
+		combo.tick(delta, hold_bank)
 
 	_sync_sub_state()
 	_update_board_pose(delta)
@@ -515,14 +832,43 @@ func try_mount(immediate: bool = false) -> void:
 	_air_trick_count = 0
 	_trick_name = ""
 	_air_spin_yaw = 0.0
+	_used_assisted_spin = false
+	_air_spin_accum_deg = 0.0
 	_board_flip_roll = 0.0
+	_board_flip_yaw = 0.0
+	_flip_busy_left = 0.0
 	_board_flip_drop = 0.0
 	_grab_blend = 0.0
 	_grab_hold_left = 0.0
+	_grab_kind = ""
+	_grab_idx = -1
+	_grab_min_left = 0.0
+	_grab_input_held = false
+	_grab_source_mouse = false
 	_auto_leveling = false
 	_air_height_above_ground = 0.0
 	_active_grind_rail = null
 	_grind_board_yaw = 0.0
+	_grind_idx = -1
+	_grind_bal = 0.0
+	_grind_bal_v = 0.0
+	_press_kind = ""
+	_press_idx = -1
+	_press_pitch_rad = 0.0
+	_press_bal = 0.0
+	_press_bal_v = 0.0
+	_revert_left = 0.0
+	_revert_yaw_visual = 0.0
+	_stumble_left = 0.0
+	_stumble_reason = ""
+	_crouch_charging = false
+	_crouch_charge_t = 0.0
+	_pending_ollie_charge = 0.0
+	_was_climbing_ramp = false
+	_buf["flip"] = -1.0
+	_buf["grab"] = -1.0
+	_buf["grind"] = -1.0
+	_dir_hist.clear()
 	_push_cooldown = 0.35
 	_set_board_visible(true)
 	if planar.length() > 0.15:
@@ -538,8 +884,10 @@ func try_mount(immediate: bool = false) -> void:
 		walker.velocity.x = _heading.x * init_spd
 		walker.velocity.z = _heading.z * init_spd
 	_play_oneshot(ICE_CREAK if (on_ice and not _on_packed_snow()) else SNOW_PACK, 0.94, -8.0)
-	if walker.lolita_motion != null:
+	if not immediate and walker.lolita_motion != null:
 		walker.lolita_motion.trigger_skate_action("mount")
+	elif immediate and walker.lolita_motion != null:
+		walker.lolita_motion.trigger_skate_action("abort_mount")
 	skate_mounted.emit(runup)
 	_snap_rider_onto_deck()
 	if walker.has_method("set_skate_camera_feel"):
@@ -571,14 +919,39 @@ func dismount(automatic: bool) -> void:
 	_air_trick_count = 0
 	_trick_name = ""
 	_air_spin_yaw = 0.0
+	_used_assisted_spin = false
+	_air_spin_accum_deg = 0.0
 	_board_flip_roll = 0.0
+	_board_flip_yaw = 0.0
+	_flip_busy_left = 0.0
 	_board_flip_drop = 0.0
 	_grab_blend = 0.0
 	_grab_hold_left = 0.0
+	_grab_kind = ""
+	_grab_idx = -1
+	_grab_min_left = 0.0
+	_grab_input_held = false
+	_grab_source_mouse = false
 	_auto_leveling = false
 	_air_height_above_ground = 0.0
 	_active_grind_rail = null
 	_grind_board_yaw = 0.0
+	_grind_idx = -1
+	_press_kind = ""
+	_press_idx = -1
+	_press_pitch_rad = 0.0
+	_revert_left = 0.0
+	_revert_yaw_visual = 0.0
+	_stumble_left = 0.0
+	_crouch_charging = false
+	_crouch_charge_t = 0.0
+	_pending_ollie_charge = 0.0
+	_was_climbing_ramp = false
+	_dir_hist.clear()
+	balance_changed.emit("grind", 0.0, false)
+	balance_changed.emit("press", 0.0, false)
+	if combo != null and combo.in_combo:
+		combo.land_now()
 	braking = false
 	pushing = false
 	lean_ratio = 0.0
@@ -644,6 +1017,10 @@ func _tick_dismounting(delta: float) -> void:
 func _tick_skate_ground(delta: float, grounded: bool) -> void:
 	if not grounded:
 		mode = Mode.JUMP_1
+		if _was_climbing_ramp:
+			walker.velocity.y = maxf(walker.velocity.y, clampf(get_planar_speed() * 0.52, 2.2, 3.8))
+			_was_climbing_ramp = false
+			_hang_left = 0.14
 		_tick_air(delta, false)
 		return
 	if not can_skate_here and grounded:
@@ -653,14 +1030,31 @@ func _tick_skate_ground(delta: float, grounded: bool) -> void:
 		return
 
 	if _jump_buffer > 0.0 and grounded:
-		_do_ollie()
+		_do_ollie(_pending_ollie_charge)
 		return
+
+	# Press / Manual triggers (clean Ctrl+W/S or strict rapid W->S / S->W double-tap)
+	if get_planar_speed() >= 0.75 and not _crouch_charging:
+		if Input.is_key_pressed(KEY_CTRL):
+			var p_kind := "nose_press" if (Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) else "tail_press"
+			_enter_press(p_kind, true)
+			_tick_press(delta, grounded)
+			return
+		elif _check_dir_seq("up", "down", 0.24):
+			_enter_press("tail_press", false)
+			_tick_press(delta, grounded)
+			return
+		elif _check_dir_seq("down", "up", 0.24):
+			_enter_press("nose_press", false)
+			_tick_press(delta, grounded)
+			return
 
 	_apply_carve_and_drive(delta, 1.0)
 	_apply_gravity(delta, 1.0)
 	_sync_board_collider()
 	_resolve_board_turn_clearance()
 	walker.move_and_slide()
+	_was_climbing_ramp = ground_normal.y < 0.97 and walker.velocity.y > 0.35 and get_planar_speed() > 3.2
 
 	var spd := get_planar_speed()
 	var target_sn := clampf((spd - 0.18) / 3.2, 0.0, 0.52)
@@ -682,41 +1076,150 @@ func _tick_skate_ground(delta: float, grounded: bool) -> void:
 		walker.call("set_skate_camera_feel", spd, lean_ratio, false)
 
 
+func _enter_press(kind: String, via_ctrl: bool) -> void:
+	var pinfo: Dictionary = SkateTricksScript.resolve_press(kind)
+	mode = Mode.PRESS
+	sub_state = SubState.SKATE_GROUND
+	_press_kind = kind
+	_press_via_ctrl = via_ctrl
+	_press_bal = _rng.randf_range(-0.08, 0.08)
+	_press_bal_v = 0.0
+	_press_t = 0.0
+	_crouch_charging = false
+	_crouch_charge_t = 0.0
+	if combo != null:
+		_press_idx = combo.begin_trick(String(pinfo["id"]), String(pinfo["name"]), int(pinfo["points"]))
+	balance_changed.emit("press", _press_bal, true)
+	trick_started.emit(String(pinfo["id"]))
+
+
+func _exit_press(start_bank: bool) -> void:
+	_press_kind = ""
+	_press_idx = -1
+	_press_bal = 0.0
+	_press_bal_v = 0.0
+	_press_via_ctrl = false
+	balance_changed.emit("press", 0.0, false)
+	if start_bank and combo != null:
+		combo.start_bank_window()
+
+
+func _tick_press(delta: float, grounded: bool) -> void:
+	if not grounded:
+		_exit_press(false)
+		mode = Mode.JUMP_1
+		_tick_air(delta, false)
+		return
+	if _jump_buffer > 0.0:
+		var ch := _pending_ollie_charge
+		_exit_press(false)
+		_do_ollie(ch)
+		return
+	if (_press_via_ctrl and not Input.is_key_pressed(KEY_CTRL)) or get_planar_speed() < 0.45:
+		_exit_press(true)
+		mode = Mode.GLIDE if can_skate_here else Mode.COAST_OFF
+		return
+
+	_press_t += delta
+	var pinfo: Dictionary = SkateTricksScript.resolve_press(_press_kind)
+	if combo != null and _press_idx >= 0:
+		combo.add_hold(_press_idx, float(pinfo["rate"]) * delta)
+
+	# Friendly inverted-pendulum balance for Press/Manual
+	var bal_in := -_move_axis().y # W=+1, S=-1
+	if _press_kind == "nose_press":
+		bal_in = -bal_in
+	var diff := 1.0 + _press_t * 0.16
+	_press_bal_v += (_press_bal * 1.30 + _rng.randf_range(-1.0, 1.0) * 0.90 * diff) * delta - bal_in * 5.6 * delta
+	_press_bal_v *= exp(-2.2 * delta)
+	_press_bal += _press_bal_v * delta
+	if casual_assist:
+		_press_bal = clampf(_press_bal, -0.82, 0.82)
+	balance_changed.emit("press", _press_bal, true)
+
+	if absf(_press_bal) >= 1.0 and not casual_assist:
+		_enter_stumble("press_balance")
+		return
+
+	var target_pitch := deg_to_rad(float(pinfo["pitch_deg"])) + _press_bal * deg_to_rad(3.5)
+	_press_pitch_rad = lerpf(_press_pitch_rad, target_pitch, 1.0 - exp(-14.0 * delta))
+
+	_apply_carve_and_drive(delta, 0.72, true)
+	_apply_gravity(delta, 1.0)
+	_sync_board_collider()
+	_resolve_board_turn_clearance()
+	walker.move_and_slide()
+
+	var spd := get_planar_speed()
+	speed_norm = lerpf(speed_norm, clampf((spd - 0.18) / 3.8, 0.10, 0.60), 1.0 - exp(-8.0 * delta))
+	lean_ratio = lerpf(lean_ratio, _steer_axis() * 0.45, 1.0 - exp(-9.0 * delta))
+	if walker.has_method("set_skate_camera_feel"):
+		walker.call("set_skate_camera_feel", spd, lean_ratio, false)
+
+
 func _tick_air(delta: float, doing_trick: bool) -> void:
 	if doing_trick:
 		_trick_t += delta
 	if _jump_buffer > 0.0:
 		if _coyote > 0.0:
-			_do_ollie()
+			_do_ollie(_pending_ollie_charge)
 			return
 		elif not _double_jump_used:
 			_do_double_jump()
+
+	_try_consume_air_trick_buffers()
 
 	_air_height_above_ground = _measure_air_ground_height()
 	if _try_magnet_and_grind(delta):
 		return
 
-	if walker.velocity.y < 0.0 and _air_height_above_ground >= 0.0 and _air_height_above_ground < auto_level_height:
+	# Free A/D air spin (independent of camera/heading yaw)
+	if not _auto_leveling and not (_trick_name == "spin_360" and doing_trick):
+		var spin_steer := _steer_axis()
+		if absf(spin_steer) > 0.05:
+			_used_assisted_spin = false
+			var spin_rate := 6.6 * (0.82 if (_flip_busy_left > 0.0 or _grab_idx >= 0) else 1.0)
+			var d_spin := -spin_steer * spin_rate * delta
+			_air_spin_yaw += d_spin
+			_air_spin_accum_deg += rad_to_deg(d_spin)
+
+	# Auto-level below 0.60m when assisted Q spin, casual_assist, or safe landing posture
+	var can_auto := _used_assisted_spin or casual_assist or (
+		_flip_busy_left <= 0.06 and not _grab_input_held and SkateTricksScript.landing_spin_error_deg(rad_to_deg(_air_spin_yaw)) <= 38.0
+	)
+	if walker.velocity.y < 0.0 and _air_height_above_ground >= 0.0 and _air_height_above_ground < auto_level_height and can_auto:
 		_auto_leveling = true
 		_grab_hold_left = 0.0
-		var target_spin := roundf(_air_spin_yaw / TAU) * TAU
-		var target_flip := roundf(_board_flip_roll / TAU) * TAU
+		_grab_min_left = 0.0
+		var snap_step := TAU if _used_assisted_spin else PI
+		var target_spin := roundf(_air_spin_yaw / snap_step) * snap_step
+		var target_flip_r := roundf(_board_flip_roll / TAU) * TAU
+		var target_flip_y := roundf(_board_flip_yaw / PI) * PI
 		_air_spin_yaw = lerpf(_air_spin_yaw, target_spin, 1.0 - exp(-24.0 * delta))
-		_board_flip_roll = lerpf(_board_flip_roll, target_flip, 1.0 - exp(-26.0 * delta))
+		_board_flip_roll = lerpf(_board_flip_roll, target_flip_r, 1.0 - exp(-26.0 * delta))
+		_board_flip_yaw = lerpf(_board_flip_yaw, target_flip_y, 1.0 - exp(-26.0 * delta))
 		_board_flip_drop = lerpf(_board_flip_drop, 0.0, 1.0 - exp(-24.0 * delta))
 	elif doing_trick:
 		var u := clampf(_trick_t / maxf(_trick_dur, 0.01), 0.0, 1.0)
 		var s := smoothstep(0.0, 1.0, u)
-		match _trick_name:
-			"spin_360":
-				_air_spin_yaw = lerpf(_spin_start_yaw, _spin_target_yaw, s)
-			"kickflip":
-				_board_flip_roll = lerpf(_flip_start_roll, _flip_target_roll, s)
-				_board_flip_drop = -0.10 * sin(u * PI)
-			"indy_grab":
-				_grab_hold_left = maxf(0.0, _grab_hold_left - delta)
+		if _trick_name == "spin_360":
+			_air_spin_yaw = lerpf(_spin_start_yaw, _spin_target_yaw, s)
+		elif SkateTricksScript.is_flip_id(_trick_name):
+			_board_flip_roll = lerpf(_flip_start_roll, _flip_target_roll, s)
+			_board_flip_yaw = lerpf(_flip_start_yaw, _flip_target_yaw, s)
+			_board_flip_drop = -_flip_drop_amp * sin(u * PI)
+		elif not _grab_kind.is_empty():
+			_grab_hold_left = maxf(0.0, _grab_hold_left - delta)
 
-	var want_grab := 1.0 if (_trick_name == "indy_grab" and _grab_hold_left > 0.0 and not _auto_leveling) else 0.0
+	# Holdable grab lifecycle
+	_grab_min_left = maxf(0.0, _grab_min_left - delta)
+	var grab_active := (not _grab_kind.is_empty()) and (_grab_min_left > 0.0 or _grab_input_held) and not _auto_leveling
+	if grab_active and _grab_idx >= 0 and _grab_input_held and combo != null:
+		combo.add_hold(_grab_idx, 120.0 * delta)
+	if not grab_active and not _grab_kind.is_empty():
+		_grab_kind = ""
+		_grab_idx = -1
+	var want_grab := 1.0 if grab_active else 0.0
 	_grab_blend = lerpf(_grab_blend, want_grab, 1.0 - exp(-15.0 * delta))
 
 	_apply_carve_and_drive(delta, 0.28)
@@ -736,22 +1239,30 @@ func _tick_air(delta: float, doing_trick: bool) -> void:
 
 func _tick_grind(delta: float) -> void:
 	if _active_grind_rail == null or not is_instance_valid(_active_grind_rail):
+		_grind_idx = -1
+		balance_changed.emit("grind", 0.0, false)
 		mode = Mode.JUMP_1
 		sub_state = SubState.SKATE_AIR
 		return
 
 	if _jump_buffer > 0.0:
 		_jump_buffer = 0.0
+		_pending_ollie_charge = 0.0
+		_crouch_charging = false
 		_grind_cooldown = 0.28
 		_double_jump_used = false
 		_air_trick_count = 0
 		_auto_leveling = false
 		_active_grind_rail = null
+		_grind_idx = -1
+		balance_changed.emit("grind", 0.0, false)
+		var rail_right := Vector3(_heading.z, 0.0, -_heading.x)
+		var side_pop := rail_right * _steer_axis() * 2.2
 		mode = Mode.JUMP_1
 		sub_state = SubState.SKATE_AIR
 		_hang_left = 0.18
 		walker.global_position.y += 0.24
-		walker.velocity = _heading * _grind_speed + Vector3.UP * ollie_speed
+		walker.velocity = _heading * _grind_speed + side_pop + Vector3.UP * ollie_speed
 		if walker.lolita_motion != null:
 			walker.lolita_motion.trigger_skate_action("ollie")
 		if _burst != null:
@@ -770,11 +1281,37 @@ func _tick_grind(delta: float) -> void:
 		_double_jump_used = false
 		_air_trick_count = 0
 		_active_grind_rail = null
+		_grind_idx = -1
+		balance_changed.emit("grind", 0.0, false)
 		mode = Mode.JUMP_1
 		sub_state = SubState.SKATE_AIR
 		walker.velocity = _heading * _grind_speed + Vector3.UP * 1.15
 		if walker.has_method("end_trick_camera"):
 			walker.call("end_trick_camera")
+		return
+
+	_grind_t += delta
+	var ginfo: Dictionary = SkateTricksScript.resolve_grind("up" if _grind_kind == "grind_5050" else "")
+	if combo != null and _grind_idx >= 0:
+		combo.add_hold(_grind_idx, float(ginfo["rate"]) * delta)
+
+	# Friendly inverted-pendulum balance during grind
+	var diff := 1.0 + _grind_t * 0.16
+	_grind_bal_v += (_grind_bal * 1.35 + _rng.randf_range(-1.0, 1.0) * 0.95 * diff) * delta - _steer_axis() * 5.8 * delta
+	_grind_bal_v *= exp(-2.2 * delta)
+	_grind_bal += _grind_bal_v * delta
+	if casual_assist:
+		_grind_bal = clampf(_grind_bal, -0.82, 0.82)
+	balance_changed.emit("grind", _grind_bal, true)
+
+	if absf(_grind_bal) >= 1.0 and not casual_assist:
+		var exit_right := Vector3(_heading.z, 0.0, -_heading.x)
+		walker.global_position += exit_right * signf(_grind_bal) * 0.35
+		_active_grind_rail = null
+		_grind_idx = -1
+		_grind_cooldown = 0.32
+		balance_changed.emit("grind", 0.0, false)
+		_enter_stumble("grind_balance")
 		return
 
 	var pt: Vector3 = sample["point"]
@@ -796,10 +1333,80 @@ func _tick_grind(delta: float) -> void:
 	v_fwd = _grind_speed
 	lateral_slip = 0.0
 	speed_norm = clampf(_grind_speed / 6.0, 0.35, 1.0)
-	var wobble := sin(float(Time.get_ticks_msec()) * 0.0045) * 0.26
-	lean_ratio = clampf(lerpf(lean_ratio, wobble + _steer_axis() * 0.55, 1.0 - exp(-10.0 * delta)), -1.0, 1.0)
+	lean_ratio = clampf(lerpf(lean_ratio, _grind_bal * 0.65, 1.0 - exp(-12.0 * delta)), -1.0, 1.0)
 	if walker.has_method("set_skate_camera_feel"):
 		walker.call("set_skate_camera_feel", _grind_speed, lean_ratio, true)
+
+
+func _enter_stumble(reason: String) -> void:
+	_active_grind_rail = null
+	_grind_idx = -1
+	_press_kind = ""
+	_press_idx = -1
+	_press_pitch_rad = 0.0
+	_press_via_ctrl = false
+	_air_spin_yaw = 0.0
+	_used_assisted_spin = false
+	_air_spin_accum_deg = 0.0
+	_board_flip_roll = 0.0
+	_board_flip_yaw = 0.0
+	_flip_busy_left = 0.0
+	_board_flip_drop = 0.0
+	_grab_blend = 0.0
+	_grab_hold_left = 0.0
+	_grab_kind = ""
+	_grab_idx = -1
+	_grab_min_left = 0.0
+	_auto_leveling = false
+	_air_height_above_ground = 0.0
+	_revert_left = 0.0
+	_revert_yaw_visual = 0.0
+	_crouch_charging = false
+	_crouch_charge_t = 0.0
+	_pending_ollie_charge = 0.0
+	_stumble_left = stumble_seconds
+	_stumble_reason = reason
+	_last_land_quality = "stumble"
+	_trick_name = ""
+	mode = Mode.STUMBLE
+	sub_state = SubState.SKATE_GROUND
+	walker.velocity.x *= 0.48
+	walker.velocity.z *= 0.48
+	balance_changed.emit("grind", 0.0, false)
+	balance_changed.emit("press", 0.0, false)
+	if combo != null:
+		combo.stumble(reason)
+	if walker.lolita_motion != null:
+		walker.lolita_motion.trigger_skate_action("land")
+	if _burst != null:
+		_burst.restart()
+		_burst.emitting = true
+	_land_burst_left = 0.45
+	var sc_st := _get_soundscape()
+	if sc_st != null and sc_st.has_method("play_skate_stumble"):
+		sc_st.call("play_skate_stumble")
+	else:
+		_play_oneshot(SNOW_PACK, 0.80, -6.5)
+	if walker.has_method("apply_land_shake"):
+		walker.call("apply_land_shake")
+	if walker.has_method("end_trick_camera"):
+		walker.call("end_trick_camera")
+	skate_landed.emit(false)
+	stumbled.emit(reason)
+
+
+func _tick_stumble(delta: float) -> void:
+	_stumble_left = maxf(0.0, _stumble_left - delta)
+	walker.velocity.x = lerpf(walker.velocity.x, 0.0, 1.0 - exp(-4.8 * delta))
+	walker.velocity.z = lerpf(walker.velocity.z, 0.0, 1.0 - exp(-4.8 * delta))
+	_apply_gravity(delta, 1.0)
+	_sync_board_collider()
+	walker.move_and_slide()
+	lean_ratio = lerpf(lean_ratio, 0.0, 1.0 - exp(-10.0 * delta))
+	if _stumble_left <= 0.0:
+		mode = Mode.GLIDE if can_skate_here else Mode.COAST_OFF
+		if mode == Mode.COAST_OFF:
+			_coast_left = coast_off_seconds
 
 
 func _tick_coast_off(delta: float) -> void:
@@ -808,7 +1415,7 @@ func _tick_coast_off(delta: float) -> void:
 		_tick_skate_ground(delta, walker.is_on_floor())
 		return
 	if _jump_buffer > 0.0 and walker.is_on_floor():
-		_do_ollie()
+		_do_ollie(_pending_ollie_charge)
 		return
 	_coast_left -= delta
 	_apply_carve_and_drive(delta, 0.50)
@@ -896,8 +1503,11 @@ func _sync_sub_state() -> void:
 			sub_state = SubState.SKATE_GROUND
 
 
-func _do_ollie() -> void:
+func _do_ollie(charge: float = 0.0) -> void:
 	_jump_buffer = 0.0
+	_pending_ollie_charge = 0.0
+	_crouch_charging = false
+	_crouch_charge_t = 0.0
 	mode = Mode.JUMP_1
 	sub_state = SubState.SKATE_AIR
 	_air_used_trick = false
@@ -905,16 +1515,28 @@ func _do_ollie() -> void:
 	_air_trick_count = 0
 	_trick_name = ""
 	_air_spin_yaw = 0.0
+	_used_assisted_spin = false
+	_air_spin_accum_deg = 0.0
 	_board_flip_roll = 0.0
+	_board_flip_yaw = 0.0
+	_flip_busy_left = 0.0
 	_board_flip_drop = 0.0
 	_grab_blend = 0.0
 	_grab_hold_left = 0.0
+	_grab_kind = ""
+	_grab_idx = -1
+	_grab_min_left = 0.0
 	_auto_leveling = false
+	_was_climbing_ramp = false
 	_push_anim_left = 0.0
 	pushing = false
-	walker.velocity.y = ollie_speed
+	var charge_mul := lerpf(1.0, max_ollie_charge_mul, clampf(charge, 0.0, 1.0))
+	walker.velocity.y = ollie_speed * charge_mul
 	_coyote = 0.0
+	if combo != null and combo.in_combo:
+		combo.cancel_bank_window()
 	if walker.lolita_motion != null:
+		walker.lolita_motion.trigger_skate_action("abort_mount")
 		walker.lolita_motion.trigger_skate_action("abort_push")
 		walker.lolita_motion.trigger_skate_action("ollie")
 	var sc_o := _get_soundscape()
@@ -1039,10 +1661,29 @@ func _enter_grind(rail: GrindRailScript, q: Dictionary) -> void:
 	_double_jump_used = false
 	_auto_leveling = false
 	_air_spin_yaw = 0.0
+	_used_assisted_spin = false
+	_air_spin_accum_deg = 0.0
 	_board_flip_roll = 0.0
+	_board_flip_yaw = 0.0
+	_flip_busy_left = 0.0
 	_board_flip_drop = 0.0
 	_grab_blend = 0.0
 	_grab_hold_left = 0.0
+	_grab_kind = ""
+	_grab_idx = -1
+	_grab_min_left = 0.0
+	_revert_left = 0.0
+	_revert_yaw_visual = 0.0
+
+	var ginfo: Dictionary = SkateTricksScript.resolve_grind(_resolve_input_dir())
+	_grind_kind = String(ginfo["id"])
+	_grind_target_yaw = deg_to_rad(float(ginfo["board_yaw_deg"]))
+	_grind_bal = _rng.randf_range(-0.08, 0.08)
+	_grind_bal_v = 0.0
+	_grind_t = 0.0
+	if combo != null:
+		_grind_idx = combo.begin_trick(_grind_kind, String(ginfo["name"]), int(ginfo["points"]))
+	balance_changed.emit("grind", _grind_bal, true)
 
 	mode = Mode.GRIND
 	sub_state = SubState.SKATE_GRIND
@@ -1054,25 +1695,73 @@ func _enter_grind(rail: GrindRailScript, q: Dictionary) -> void:
 
 
 func _on_landed() -> void:
+	var spin_deg := rad_to_deg(_air_spin_yaw)
 	var spin_err := absf(wrapf(_air_spin_yaw, -PI, PI))
 	var flip_err := absf(wrapf(_board_flip_roll, -PI, PI))
-	var perfect := (spin_err < 0.38 and flip_err < 0.38)
+	var half_turns := SkateTricksScript.quantize_half_turns(spin_deg)
+	var spin_quality := "clean" if _used_assisted_spin else SkateTricksScript.landing_spin_quality(spin_deg)
 	var impact := absf(walker.velocity.y)
 	var had_trick := (not _trick_name.is_empty()) or _double_jump_used
+	var was_assisted := _used_assisted_spin
+
+	var fail_reason := ""
+	if not casual_assist:
+		if _flip_busy_left > 0.06:
+			fail_reason = "mid_flip"
+		elif _grab_input_held:
+			fail_reason = "grab_held"
+		elif not was_assisted and spin_quality == "stumble":
+			fail_reason = "sideways"
+
 	_last_land_auto_leveled = _auto_leveling
 	_last_land_touch_err = maxf(spin_err, flip_err)
-	mode = Mode.GLIDE if can_skate_here else Mode.COAST_OFF
-	sub_state = SubState.SKATE_GROUND
-	if mode == Mode.COAST_OFF:
-		_coast_left = coast_off_seconds
+	if not fail_reason.is_empty():
+		_enter_stumble(fail_reason)
+		return
+
+	var perfect := (spin_quality == "clean" and flip_err < 0.38)
+	_last_land_quality = spin_quality
+
+	if combo != null and not was_assisted and absi(half_turns) >= 1:
+		combo.begin_trick(
+			"spin_%d" % (absi(half_turns) * 180),
+			SkateTricksScript.spin_name(half_turns),
+			SkateTricksScript.spin_points(half_turns),
+			0.7 if spin_quality == "sketchy" else 1.0
+		)
+
+	# Odd 180° / 540° landing stays 100% compatible with -55° animation library via 0.35s Auto-Revert
+	if absi(half_turns) % 2 == 1:
+		_revert_left = revert_seconds
+		_revert_start_yaw = PI if _air_spin_yaw >= 0.0 else -PI
+		_revert_yaw_visual = _revert_start_yaw
+		if combo != null:
+			combo.begin_trick(
+				String(SkateTricksScript.REVERT["id"]),
+				String(SkateTricksScript.REVERT["name"]),
+				int(SkateTricksScript.REVERT["points"])
+			)
+		auto_revert_started.emit(spin_deg)
+		if _burst != null:
+			_burst.restart()
+			_burst.emitting = true
+		_play_oneshot(SNOW_PACK, 1.06, -8.0)
+
 	_double_jump_used = false
 	_air_trick_count = 0
 	_auto_leveling = false
 	_air_spin_yaw = 0.0
+	_used_assisted_spin = false
+	_air_spin_accum_deg = 0.0
 	_board_flip_roll = 0.0
+	_board_flip_yaw = 0.0
+	_flip_busy_left = 0.0
 	_board_flip_drop = 0.0
 	_grab_blend = 0.0
 	_grab_hold_left = 0.0
+	_grab_kind = ""
+	_grab_idx = -1
+	_grab_min_left = 0.0
 	_air_height_above_ground = 0.0
 	_reset_board_spin()
 	if walker.lolita_motion != null:
@@ -1105,6 +1794,26 @@ func _on_landed() -> void:
 	if walker.has_method("end_trick_camera"):
 		walker.call("end_trick_camera")
 
+	# Seamless landing -> Press chain if holding Ctrl or rapid W->S / S->W tapped
+	if can_skate_here and get_planar_speed() >= 0.75:
+		if Input.is_key_pressed(KEY_CTRL):
+			var p_kind := "nose_press" if (Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)) else "tail_press"
+			_enter_press(p_kind, true)
+			return
+		elif _check_dir_seq("up", "down", 0.30):
+			_enter_press("tail_press", false)
+			return
+		elif _check_dir_seq("down", "up", 0.30):
+			_enter_press("nose_press", false)
+			return
+
+	mode = Mode.GLIDE if can_skate_here else Mode.COAST_OFF
+	sub_state = SubState.SKATE_GROUND
+	if mode == Mode.COAST_OFF:
+		_coast_left = coast_off_seconds
+	if combo != null:
+		combo.start_bank_window()
+
 
 func _is_snow_surface() -> bool:
 	return surface_kind == "snow"
@@ -1115,17 +1824,18 @@ func _effective_max_speed(sprint: bool) -> float:
 	return float(p["sprint" if sprint else "cruise"])
 
 
-func _apply_carve_and_drive(delta: float, control: float) -> void:
+func _apply_carve_and_drive(delta: float, control: float, is_press: bool = false) -> void:
 	var input := _move_axis()
 	var vel := Vector3(walker.velocity.x, 0.0, walker.velocity.z)
 	var spd := vel.length()
 	var steer := _steer_axis()
-	var want_brake := (Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_CTRL)) and control > 0.5
-	var want_push := (input.y < -0.15) and not want_brake
+	var want_brake := (Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)) and control > 0.5 and not is_press
+	var want_push := (input.y < -0.15) and not want_brake and not is_press
 	var sprint := Input.is_key_pressed(KEY_SHIFT)
 
 	var pivot_scale := 1.0 if (spd >= 0.25 or want_push or want_brake) else 0.35
-	var turn_speed := deg_to_rad(108.0 if spd >= 1.2 else 68.0) * pivot_scale
+	var turn_scale := 0.60 if is_press else 1.0
+	var turn_speed := deg_to_rad(108.0 if spd >= 1.2 else 68.0) * pivot_scale * turn_scale
 	var d_yaw := -steer * turn_speed * control
 	angular_vel = lerpf(angular_vel, d_yaw, 1.0 - exp(-14.0 * delta))
 	heading_yaw += d_yaw * delta
@@ -1139,17 +1849,26 @@ func _apply_carve_and_drive(delta: float, control: float) -> void:
 	var soft_cap := max_spd * 1.08
 
 	if control <= 0.5:
-		# Airborne inertia preserves momentum with gentle mid-air trim
+		# Airborne inertia preserves momentum with gentle mid-air trim (don't turn heading yaw during free spin)
 		edging = 0.0
 		lateral_slip = lerpf(lateral_slip, 0.0, 1.0 - exp(-6.0 * delta))
 		if vel.length() > 0.12 and absf(steer) > 0.05:
-			vel = vel.rotated(Vector3.UP, d_yaw * 0.22 * delta)
+			vel = vel.rotated(Vector3.UP, d_yaw * 0.14 * delta)
 		if vel.length() > soft_cap:
 			vel = vel.normalized() * soft_cap
 		v_fwd = vel.dot(_heading)
 		walker.velocity.x = vel.x
 		walker.velocity.z = vel.z
 		return
+
+	# Gravity projection along slope surface + subtle pumping while holding W on ramps
+	if ground_normal.y < 0.985 and ground_normal.y > 0.55:
+		var g_slope := (Vector3.DOWN - ground_normal * Vector3.DOWN.dot(ground_normal)) * walker.gravity * 0.45
+		vel.x += g_slope.x * delta
+		vel.z += g_slope.z * delta
+		if not is_press and (input.y < -0.15) and spd > 0.6:
+			var pump_dir := Vector3(vel.x, 0.0, vel.z).normalized()
+			vel += pump_dir * (0.9 * delta)
 
 	# Orthogonal velocity decomposition into forward along board (-Z) and lateral perpendicular (+right)
 	var proj_fwd := vel.dot(_heading)
@@ -1198,7 +1917,8 @@ func _apply_carve_and_drive(delta: float, control: float) -> void:
 			var drive_rate: float = float(p["accel"]) * (1.25 if sprint else 1.0)
 			proj_fwd = lerpf(proj_fwd, max_spd, 1.0 - exp(-drive_rate * 0.45 * control * delta))
 		else:
-			proj_fwd *= exp(-float(p["fwd_drag"]) * delta)
+			var drag_mul := 0.55 if is_press else 1.0
+			proj_fwd *= exp(-float(p["fwd_drag"]) * drag_mul * delta)
 
 		if absf(steer) < 0.05 and spd > 0.6:
 			heading_yaw = lerp_angle(heading_yaw, atan2(-vel.x, -vel.z), 1.0 - exp(-2.2 * delta))
@@ -1317,6 +2037,9 @@ func _refresh_prompt() -> void:
 		elif mode == Mode.GRIND:
 			show = true
 			text = PROMPT_GRIND
+		elif mode == Mode.PRESS:
+			show = true
+			text = PROMPT_PRESS
 		elif mode == Mode.JUMP_1 or mode == Mode.TRICK:
 			show = true
 			text = PROMPT_AIR
@@ -1765,7 +2488,7 @@ func _update_board_pose(delta: float) -> void:
 		return
 
 	var stance := STANCE_YAW_RAD
-	var target_grind_yaw := deg_to_rad(85.0) if mode == Mode.GRIND else 0.0
+	var target_grind_yaw := _grind_target_yaw if mode == Mode.GRIND else 0.0
 	_grind_board_yaw = lerpf(_grind_board_yaw, target_grind_yaw, 1.0 - exp(-18.0 * delta))
 	var ride_blend := 1.0
 	if mode == Mode.MOUNTING:
@@ -1805,8 +2528,8 @@ func _update_board_pose(delta: float) -> void:
 
 	if _board == null:
 		return
-	if mode == Mode.TRICK or absf(_board_flip_roll) > 0.001 or _grab_blend > 0.01:
-		_board.rotation = Vector3(0.08 * _grab_blend, 0.0, _board_flip_roll)
+	if mode == Mode.TRICK or absf(_board_flip_roll) > 0.001 or absf(_board_flip_yaw) > 0.001 or _grab_blend > 0.01:
+		_board.rotation = Vector3(0.08 * _grab_blend, _board_flip_yaw, _board_flip_roll)
 		_board.position = Vector3(0.0, _board_flip_drop, 0.0)
 	else:
 		_board.rotation = _board.rotation.lerp(Vector3.ZERO, 1.0 - exp(-14.0 * delta))
@@ -1868,11 +2591,12 @@ func _update_fx(delta: float) -> void:
 	var slip_r := clampf((maxf(lateral_slip, 0.0) - 0.12) / 1.35, 0.0, 1.0)
 	var slip_l := clampf((maxf(-lateral_slip, 0.0) - 0.12) / 1.35, 0.0, 1.0)
 	var brake_mag := clampf(spd / 3.0, 0.0, 1.0) if (braking and grounded and spd > 0.45) else 0.0
+	var revert_mag := 0.85 if (grounded and _revert_left > 0.0) else 0.0
 	var base_wake := 0.22 if (grounded and surface_kind == "snow" and spd > 1.15) else 0.0
 	var surf_gain := 1.0 if surface_kind == "snow" else 0.62
 
-	var mag_l := clampf(maxf(slip_l, brake_mag * 0.88) * surf_gain + base_wake * 0.55, 0.0, 1.0)
-	var mag_r := clampf(maxf(slip_r, brake_mag * 0.88) * surf_gain + base_wake * 0.55, 0.0, 1.0)
+	var mag_l := clampf(maxf(maxf(slip_l, brake_mag * 0.88), revert_mag) * surf_gain + base_wake * 0.55, 0.0, 1.0)
+	var mag_r := clampf(maxf(maxf(slip_r, brake_mag * 0.88), revert_mag) * surf_gain + base_wake * 0.55, 0.0, 1.0)
 
 	_apply_spray_emitter(_spray_l, grounded and spd > 0.55 and mag_l > 0.06, mag_l, -1.0)
 	_apply_spray_emitter(_spray_r, grounded and spd > 0.55 and mag_r > 0.06, mag_r, 1.0)
@@ -1885,7 +2609,7 @@ func _update_fx(delta: float) -> void:
 	var sc_fx := _get_soundscape()
 	if sc_fx != null and sc_fx.has_method("update_skate_audio"):
 		var audio_on := mode != Mode.WALK and mode != Mode.DISMOUNTING
-		sc_fx.call("update_skate_audio", audio_on, grounded, sub_state == SubState.SKATE_GRIND, spd, lateral_slip, edging, braking, surface_kind, delta)
+		sc_fx.call("update_skate_audio", audio_on, grounded, sub_state == SubState.SKATE_GRIND, spd, lateral_slip, edging, braking, surface_kind, delta, mode == Mode.PRESS)
 
 
 func _apply_spray_emitter(p: GPUParticles3D, active: bool, mag: float, side_sign: float) -> void:

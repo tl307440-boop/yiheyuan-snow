@@ -1,4 +1,4 @@
-[gd_scene format=4 uid="uid://bi1wp3quo3fsv"]
+[gd_scene format=3 uid="uid://bi1wp3quo3fsv"]
 
 [ext_resource type="Script" uid="uid://ben8pxx8ho1gb" path="res://scripts/main.gd" id="1_main"]
 [ext_resource type="PackedScene" path="res://scenes/world/atmosphere_rig.tscn" id="2_atmo"]

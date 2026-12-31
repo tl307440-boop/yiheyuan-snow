@@ -1,9 +1,9 @@
 extends SceneTree
-## Standalone Godot 4.7.2 Forward+ visual & functional verification harness
+## Standalone Godot 4.8 Forward+ visual & functional verification harness
 ## for Summer Palace Snow V1 (D:\godot\颐和园).
 ##
 ## Usage (real Forward+ rendering window — NOT headless!):
-##   D:\godot\Godot_v4.7.2-stable_win64_console.exe --path "D:\godot\颐和园" --windowed --resolution 1920x1080 --script res://scripts/verify/v1_visual_verify.gd -- --out-dir="C:/Users/fuyuhao/.gemini/antigravity/brain/6e2c1c74-de7f-4a44-ae5a-cef457a17726"
+##   D:\godot\Godot_v4.8-stable_win64_console.exe --path "D:\godot\颐和园" --windowed --resolution 1920x1080 --script res://scripts/verify/v1_visual_verify.gd -- --out-dir="C:/Users/fuyuhao/.gemini/antigravity/brain/6e2c1c74-de7f-4a44-ae5a-cef457a17726"
 ##
 ## Optional CLI user args (after `--`):
 ##   --out-dir=<abs path>   Directory where the 4 PNG screenshots are written.

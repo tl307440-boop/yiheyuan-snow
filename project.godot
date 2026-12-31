@@ -29,7 +29,7 @@ window/stretch/aspect="expand"
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/agent_bridge/plugin.cfg", "res://addons/Tripo3d_Godot_Bridge/plugin.cfg")
+enabled=PackedStringArray("res://addons/agent_bridge/plugin.cfg", "res://addons/Tripo3d_Godot_Bridge/plugin.cfg", "res://addons/terrain_3d/plugin.cfg")
 
 [input]
 

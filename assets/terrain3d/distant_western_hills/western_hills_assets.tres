@@ -1,0 +1,49 @@
+[gd_resource type="Terrain3DAssets" load_steps=8 format=3]
+
+[ext_resource type="Texture2D" path="res://assets/textures/pbr/terrain3d_packed/snow_albedo_height.png" id="1_snow_a"]
+[ext_resource type="Texture2D" path="res://assets/textures/pbr/terrain3d_packed/snow_normal_rough.png" id="2_snow_n"]
+[ext_resource type="Texture2D" path="res://assets/textures/pbr/terrain3d_packed/forest_albedo_height.png" id="3_forest_a"]
+[ext_resource type="Texture2D" path="res://assets/textures/pbr/terrain3d_packed/forest_normal_rough.png" id="4_forest_n"]
+[ext_resource type="Texture2D" path="res://assets/textures/pbr/terrain3d_packed/rock_albedo_height.png" id="5_rock_a"]
+[ext_resource type="Texture2D" path="res://assets/textures/pbr/terrain3d_packed/rock_normal_rough.png" id="6_rock_n"]
+
+[sub_resource type="Terrain3DTextureAsset" id="TextureAsset_snow"]
+name = "DistantSnow"
+albedo_color = Color(0.86, 0.9, 0.97, 1)
+albedo_texture = ExtResource("1_snow_a")
+normal_texture = ExtResource("2_snow_n")
+normal_depth = 0.05
+ao_strength = 0.0
+ao_light_affect = 0.0
+roughness = 0.0
+displacement_scale = 0.0
+uv_scale = 0.01
+
+[sub_resource type="Terrain3DTextureAsset" id="TextureAsset_forest"]
+name = "ColdTreeline"
+id = 1
+albedo_color = Color(0.42, 0.5, 0.56, 1)
+albedo_texture = ExtResource("3_forest_a")
+normal_texture = ExtResource("4_forest_n")
+normal_depth = 0.1
+ao_strength = 0.0
+ao_light_affect = 0.0
+roughness = 0.0
+displacement_scale = 0.0
+uv_scale = 0.006
+
+[sub_resource type="Terrain3DTextureAsset" id="TextureAsset_rock"]
+name = "DistantRock"
+id = 2
+albedo_color = Color(0.52, 0.56, 0.62, 1)
+albedo_texture = ExtResource("5_rock_a")
+normal_texture = ExtResource("6_rock_n")
+normal_depth = 0.12
+ao_strength = 0.0
+ao_light_affect = 0.0
+roughness = 0.0
+displacement_scale = 0.0
+uv_scale = 0.008
+
+[resource]
+texture_list = Array[Terrain3DTextureAsset]([SubResource("TextureAsset_snow"), SubResource("TextureAsset_forest"), SubResource("TextureAsset_rock")])

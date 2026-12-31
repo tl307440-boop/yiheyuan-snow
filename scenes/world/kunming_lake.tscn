@@ -36,8 +36,8 @@ shader_parameter/shallow_ice_color = Color(0.046, 0.102, 0.176, 1)
 
 [sub_resource type="PlaneMesh" id="PlaneMesh_lake"]
 size = Vector2(800, 750)
-subdivide_width = 512
-subdivide_depth = 512
+subdivide_width = 192
+subdivide_depth = 192
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_lake"]
 size = Vector3(800, 0.4, 750)

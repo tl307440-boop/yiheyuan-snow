@@ -422,8 +422,8 @@ func _ensure_environment_setup() -> void:
 	_env.ssr_depth_tolerance = 0.2
 
 	_env.sdfgi_enabled = true
-	_env.sdfgi_cascades = 3
-	_env.sdfgi_min_cell_size = 0.25
+	_env.sdfgi_cascades = 2
+	_env.sdfgi_min_cell_size = 0.40
 	_env.sdfgi_use_occlusion = true
 	_env.sdfgi_read_sky_light = true
 	_env.sdfgi_energy = 0.72

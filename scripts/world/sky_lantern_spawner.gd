@@ -321,16 +321,17 @@ func _refresh_omni_budget() -> void:
 
 func _extract_mesh_and_mat(res_path: String) -> Dictionary:
 	var root_n: Node = null
-	var abs_p := ProjectSettings.globalize_path(res_path)
-	if FileAccess.file_exists(abs_p):
-		var doc := GLTFDocument.new()
-		var st := GLTFState.new()
-		if doc.append_from_file(abs_p, st) == OK:
-			root_n = doc.generate_scene(st)
-	if root_n == null and ResourceLoader.exists(res_path):
+	if ResourceLoader.exists(res_path):
 		var pk := ResourceLoader.load(res_path) as PackedScene
 		if pk != null:
 			root_n = pk.instantiate()
+	if root_n == null:
+		var abs_p := ProjectSettings.globalize_path(res_path)
+		if FileAccess.file_exists(abs_p):
+			var doc := GLTFDocument.new()
+			var st := GLTFState.new()
+			if doc.append_from_file(abs_p, st) == OK:
+				root_n = doc.generate_scene(st)
 	var out := {"mesh": null, "mat": null}
 	if root_n != null:
 		var stack: Array[Node] = [root_n]

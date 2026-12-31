@@ -28,16 +28,20 @@ const NOTE_FILES: Array[String] = [
 ]
 const HARMONIC_FILE := "penta_5_C6_harmonic.wav"
 
-const TRIGGER_RADIUS := 1.65
+const TRIGGER_RADIUS := 1.85
 const COMBO_WINDOW_SEC := 5.0
 const PER_LANTERN_COOLDOWN := 2.2
 const PARTICLE_POOL_SIZE := 4
 const AUDIO_POOL_SIZE := 6
+const LANTERN_HOOK_HEIGHT := 1.60
+const LANTERN_TOP_RING_OFFSET := 0.36
+const POST_RADIAL_OFFSET := 0.34
 
 var _walker: Node3D
 var _lanterns: Array[Dictionary] = []
 var _shared_mesh: Mesh
 var _lantern_mat: ShaderMaterial
+var _post_multimesh: MultiMeshInstance3D
 
 var _note_streams: Array[AudioStream] = []
 var _harmonic_stream: AudioStream
@@ -167,34 +171,65 @@ func _build_pools() -> void:
 
 
 func _spawn_track_lanterns() -> void:
-	var waypoints: Array[Vector3] = []
-	for xz in [Vector2(6.0, -10.0), Vector2(6.0, -17.0), Vector2(6.2, -24.0), Vector2(6.5, -35.0), Vector2(5.2, -49.0)]:
-		waypoints.append(Vector3(xz.x, 1.25, xz.y))
-	for xz in [
-		Vector2(15.5, -62.5), Vector2(19.0, -58.5), Vector2(22.5, -54.0), Vector2(25.5, -49.0),
-		Vector2(27.8, -43.5), Vector2(28.8, -37.5), Vector2(28.2, -31.5), Vector2(26.2, -25.8),
-		Vector2(22.8, -20.8), Vector2(18.6, -16.8), Vector2(14.5, -13.5),
-	]:
-		var gy := IceSurface.surface_height_at(xz.x, xz.y, -1.194)
-		waypoints.append(Vector3(xz.x, gy + 1.25, xz.y))
-	for xz in [Vector2(5.0, -70.5), Vector2(8.5, -72.0), Vector2(12.5, -67.5), Vector2(14.0, -64.5)]:
-		var gy := IceSurface.surface_height_at(xz.x, xz.y, -1.194)
-		waypoints.append(Vector3(xz.x, gy + 1.25, xz.y))
+	# [lantern_xz, post_outward_dir_xz, is_promenade]
+	var specs: Array = [
+		# 0..4: Promenade east lakeside margin — post tucked right against balustrade snowdrift (x=9.59), lantern hangs at x=9.25
+		[Vector2(9.25, -11.5), Vector2(1.0, 0.0), true],
+		[Vector2(9.25, -19.5), Vector2(1.0, 0.0), true],
+		[Vector2(9.25, -27.0), Vector2(1.0, 0.0), true],
+		[Vector2(9.25, -39.5), Vector2(1.0, 0.0), true],
+		[Vector2(9.25, -47.5), Vector2(1.0, 0.0), true],
+		# 5..15: Open Kunming Lake sweeping arc — clears LakeShoalPad #3 at (26.2,-44.0, r=2.65) cleanly!
+		[Vector2(17.0, -63.0), Vector2(0.85, -0.52), false],
+		[Vector2(20.8, -59.0), Vector2(0.88, -0.47), false],
+		[Vector2(24.5, -54.2), Vector2(0.90, -0.43), false],
+		[Vector2(28.0, -49.2), Vector2(0.92, -0.39), false],
+		[Vector2(30.4, -43.8), Vector2(1.0, -0.05), false],
+		[Vector2(30.5, -37.5), Vector2(0.98, 0.18), false],
+		[Vector2(29.2, -31.2), Vector2(0.92, 0.39), false],
+		[Vector2(26.6, -25.5), Vector2(0.84, 0.54), false],
+		[Vector2(23.0, -20.5), Vector2(0.75, 0.66), false],
+		[Vector2(18.8, -16.5), Vector2(0.68, 0.73), false],
+		[Vector2(14.8, -13.5), Vector2(0.62, 0.78), false],
+		# 16..19: Open-ice stair lead-in curving smoothly off TerraceIceStairs (x=5, z=-70.5) clear of granite seawall
+		[Vector2(6.4, -72.8), Vector2(-0.45, -0.89), false],
+		[Vector2(10.4, -74.2), Vector2(0.15, -0.99), false],
+		[Vector2(14.8, -72.2), Vector2(0.65, -0.76), false],
+		[Vector2(17.8, -67.8), Vector2(0.86, -0.51), false],
+	]
 
+	var post_xforms: Array[Transform3D] = []
 	var prefab := ResourceLoader.load(PREFAB_PATH) as PackedScene if ResourceLoader.exists(PREFAB_PATH) else null
-	for i in range(waypoints.size()):
-		var pos := waypoints[i]
+
+	for i in range(specs.size()):
+		var sp: Array = specs[i]
+		var xz: Vector2 = sp[0]
+		var out_dir: Vector2 = (sp[1] as Vector2).normalized()
+		var is_prom := bool(sp[2])
+		var gy := 0.0 if is_prom else IceSurface.surface_height_at(xz.x, xz.y, -1.194)
+		var hook_pos := Vector3(xz.x, gy + LANTERN_HOOK_HEIGHT, xz.y)
+
+		# Curved wooden post sits outward along out_dir; local +X of post mesh points from hook toward shaft
+		var post_yaw := atan2(-out_dir.y, out_dir.x)
+		post_xforms.append(Transform3D(Basis(Vector3.UP, post_yaw), Vector3(xz.x, gy, xz.y)))
+
+		# Pivot holder sits RIGHT at the brass hook tip so lantern hangs & pendulum-swings realistically
 		var holder: Node3D = prefab.instantiate() as Node3D if prefab != null else Node3D.new()
 		holder.name = "IceLantern_%02d" % i
-		holder.position = pos
+		holder.position = hook_pos
+		holder.rotation.y = post_yaw
 		add_child(holder)
 
 		if holder.has_method("configure_shared"):
 			holder.call("configure_shared", _shared_mesh, _lantern_mat, float(i) * 0.72)
+			var vis := holder.get_node_or_null("Visual") as Node3D
+			if vis != null:
+				vis.position.y = -LANTERN_TOP_RING_OFFSET
 		else:
 			var body := MeshInstance3D.new()
 			body.mesh = _shared_mesh
 			body.material_override = _lantern_mat
+			body.position.y = -LANTERN_TOP_RING_OFFSET
 			body.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			holder.add_child(body)
 
@@ -203,9 +238,10 @@ func _spawn_track_lanterns() -> void:
 		area.collision_mask = 1
 		area.monitorable = false
 		var cs := CollisionShape3D.new()
-		var sp := SphereShape3D.new()
-		sp.radius = TRIGGER_RADIUS
-		cs.shape = sp
+		var shp := SphereShape3D.new()
+		shp.radius = TRIGGER_RADIUS
+		cs.shape = shp
+		cs.position.y = -LANTERN_TOP_RING_OFFSET
 		area.add_child(cs)
 		holder.add_child(area)
 		var idx_cap := i
@@ -216,21 +252,156 @@ func _spawn_track_lanterns() -> void:
 
 		_lanterns.append({
 			"node": holder,
-			"base_y": pos.y,
+			"ground_y": gy,
+			"base_yaw": post_yaw,
 			"phase": float(i) * 0.72,
 			"flash": 0.0,
+			"sway_impulse": 0.0,
 			"cooldown": 0.0,
 		})
+
+	_build_lantern_stands_multimesh(post_xforms)
+
+
+func _build_lantern_stands_multimesh(xforms: Array[Transform3D]) -> void:
+	if _post_multimesh != null and is_instance_valid(_post_multimesh):
+		_post_multimesh.queue_free()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _build_lantern_post_mesh()
+	mm.instance_count = xforms.size()
+	for i in range(xforms.size()):
+		mm.set_instance_transform(i, xforms[i])
+	_post_multimesh = MultiMeshInstance3D.new()
+	_post_multimesh.name = "PentatonicLanternStands_MM"
+	_post_multimesh.multimesh = mm
+	_post_multimesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	add_child(_post_multimesh)
+
+
+func _build_lantern_post_mesh() -> ArrayMesh:
+	var am := ArrayMesh.new()
+
+	var wood_mat := StandardMaterial3D.new()
+	wood_mat.albedo_color = Color(0.24, 0.075, 0.06)
+	wood_mat.roughness = 0.62
+
+	var stone_mat := StandardMaterial3D.new()
+	stone_mat.albedo_color = Color(0.68, 0.67, 0.65)
+	stone_mat.roughness = 0.84
+
+	var gold_mat := StandardMaterial3D.new()
+	gold_mat.albedo_color = Color(0.88, 0.70, 0.28)
+	gold_mat.metallic = 0.88
+	gold_mat.roughness = 0.28
+
+	var snow_mat: Material = LakesideBuilder.mat_snow_thick()
+
+	# Surface 0: Tapered wooden pole (at x=POST_RADIAL_OFFSET) + curved swan-neck bracket arm reaching x=0
+	var st_wood := SurfaceTool.new()
+	st_wood.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var ox := POST_RADIAL_OFFSET
+	_append_cyl_between(st_wood, Vector3(ox, 0.10, 0.0), Vector3(ox, 1.90, 0.0), 0.036, 0.025, 8)
+	var arm_pts := [
+		Vector3(ox, 1.84, 0.0),
+		Vector3(ox * 0.78, 1.92, 0.0),
+		Vector3(ox * 0.42, 1.88, 0.0),
+		Vector3(0.08, 1.78, 0.0),
+		Vector3(-0.02, 1.72, 0.0),
+	]
+	for ai in range(arm_pts.size() - 1):
+		var r0 := lerpf(0.024, 0.016, float(ai) / float(arm_pts.size() - 1))
+		var r1 := lerpf(0.024, 0.016, float(ai + 1) / float(arm_pts.size() - 1))
+		_append_cyl_between(st_wood, arm_pts[ai], arm_pts[ai + 1], r0, r1, 6)
+	# Small curved knee brace for authentic carpentry silhouette
+	_append_cyl_between(st_wood, Vector3(ox, 1.56, 0.0), Vector3(ox * 0.56, 1.86, 0.0), 0.015, 0.013, 6)
+	st_wood.generate_normals()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st_wood.commit_to_arrays())
+	am.surface_set_material(0, wood_mat)
+
+	# Surface 1: Grounded carved octagonal stone plinth buried -0.28m into snow/ice
+	var st_stone := SurfaceTool.new()
+	st_stone.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_cyl_between(st_stone, Vector3(ox, -0.28, 0.0), Vector3(ox, 0.14, 0.0), 0.145, 0.105, 8)
+	_append_cyl_between(st_stone, Vector3(ox, 0.14, 0.0), Vector3(ox, 0.21, 0.0), 0.112, 0.060, 8)
+	st_stone.generate_normals()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st_stone.commit_to_arrays())
+	am.surface_set_material(1, stone_mat)
+
+	# Surface 2: Gilded brass cap finial, hook collar, and vertical suspension hook rod meeting y=LANTERN_HOOK_HEIGHT
+	var st_gold := SurfaceTool.new()
+	st_gold.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_cyl_between(st_gold, Vector3(ox, 1.90, 0.0), Vector3(ox, 2.00, 0.0), 0.032, 0.008, 8)
+	_append_cyl_between(st_gold, Vector3(-0.02, 1.72, 0.0), Vector3(-0.07, 1.73, 0.0), 0.020, 0.007, 6)
+	_append_cyl_between(st_gold, Vector3(0.0, 1.74, 0.0), Vector3(0.0, LANTERN_HOOK_HEIGHT - 0.02, 0.0), 0.008, 0.008, 6)
+	st_gold.generate_normals()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st_gold.commit_to_arrays())
+	am.surface_set_material(2, gold_mat)
+
+	# Surface 3: Soft snow-mound collar hugging base + thin dusting atop arm
+	var st_snow := SurfaceTool.new()
+	st_snow.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_append_cyl_between(st_snow, Vector3(ox, -0.04, 0.0), Vector3(ox, 0.09, 0.0), 0.25, 0.125, 8)
+	_append_cyl_between(st_snow, Vector3(ox, 1.88, 0.0), Vector3(ox * 0.42, 1.91, 0.0), 0.020, 0.014, 6)
+	st_snow.generate_normals()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st_snow.commit_to_arrays())
+	am.surface_set_material(3, snow_mat)
+
+	return am
+
+
+func _append_cyl_between(
+	st: SurfaceTool,
+	p0: Vector3,
+	p1: Vector3,
+	r0: float,
+	r1: float,
+	segs: int
+) -> void:
+	var axis := p1 - p0
+	var length := axis.length()
+	if length < 0.0001:
+		return
+	var dir := axis / length
+	var ref := Vector3.FORWARD if absf(dir.z) < 0.9 else Vector3.RIGHT
+	var u := dir.cross(ref).normalized()
+	var v := dir.cross(u).normalized()
+	for i in range(segs):
+		var a0 := float(i) / float(segs) * TAU
+		var a1 := float(i + 1) / float(segs) * TAU
+		var c0 := cos(a0); var s0 := sin(a0)
+		var c1 := cos(a1); var s1 := sin(a1)
+		var b0 := p0 + (u * c0 + v * s0) * r0
+		var b1 := p0 + (u * c1 + v * s1) * r0
+		var t1 := p1 + (u * c1 + v * s1) * r1
+		var t0 := p1 + (u * c0 + v * s0) * r1
+		st.add_vertex(b0); st.add_vertex(b1); st.add_vertex(t1)
+		st.add_vertex(b0); st.add_vertex(t1); st.add_vertex(t0)
+	# Caps
+	for i in range(segs):
+		var a0 := float(i) / float(segs) * TAU
+		var a1 := float(i + 1) / float(segs) * TAU
+		var b0 := p0 + (u * cos(a0) + v * sin(a0)) * r0
+		var b1 := p0 + (u * cos(a1) + v * sin(a1)) * r0
+		var t0 := p1 + (u * cos(a0) + v * sin(a0)) * r1
+		var t1 := p1 + (u * cos(a1) + v * sin(a1)) * r1
+		st.add_vertex(p0); st.add_vertex(b1); st.add_vertex(b0)
+		st.add_vertex(p1); st.add_vertex(t0); st.add_vertex(t1)
 
 
 func _process(delta: float) -> void:
 	_clock += delta
 	for entry in _lanterns:
 		var holder: Node3D = entry["node"]
-		var base_y := float(entry["base_y"])
 		var phase := float(entry["phase"])
-		holder.position.y = base_y + sin(_clock * 1.9 + phase) * 0.10
-		holder.rotation.y += delta * 0.35
+		var base_yaw := float(entry["base_yaw"])
+		var imp := float(entry.get("sway_impulse", 0.0))
+		if imp > 0.001:
+			imp = maxf(0.0, imp - delta * 1.4)
+			entry["sway_impulse"] = imp
+		var swing_z := sin(_clock * 1.45 + phase) * 0.065 + sin(_clock * 5.2 + phase) * imp * 0.14
+		var swing_x := cos(_clock * 1.15 + phase) * 0.035 + cos(_clock * 4.4 + phase) * imp * 0.08
+		holder.rotation = Vector3(swing_x, base_yaw, swing_z)
 
 		var flash := float(entry["flash"])
 		if flash > 0.001:
@@ -238,7 +409,7 @@ func _process(delta: float) -> void:
 			entry["flash"] = flash
 			if holder.has_method("set_trigger_flash"):
 				holder.call("set_trigger_flash", flash)
-			holder.scale = Vector3.ONE * (1.0 + flash * 0.24)
+			holder.scale = Vector3.ONE * (1.0 + flash * 0.14)
 		elif holder.scale != Vector3.ONE:
 			holder.scale = Vector3.ONE
 
@@ -255,7 +426,7 @@ func _physics_process(_delta: float) -> void:
 	for i in range(_lanterns.size()):
 		if float(_lanterns[i]["cooldown"]) > 0.0:
 			continue
-		var lp := (_lanterns[i]["node"] as Node3D).global_position
+		var lp := (_lanterns[i]["node"] as Node3D).global_position + Vector3(0.0, -LANTERN_TOP_RING_OFFSET, 0.0)
 		if wp.distance_squared_to(lp) <= r2:
 			_trigger_lantern(i)
 
@@ -268,6 +439,7 @@ func _trigger_lantern(idx: int) -> void:
 		return
 	entry["cooldown"] = PER_LANTERN_COOLDOWN
 	entry["flash"] = 1.0
+	entry["sway_impulse"] = 1.0
 	var holder: Node3D = entry["node"]
 	if holder.has_method("set_trigger_flash"):
 		holder.call("set_trigger_flash", 1.0)
@@ -295,7 +467,7 @@ func _trigger_lantern(idx: int) -> void:
 
 	var burst := _burst_pool[_burst_cursor]
 	_burst_cursor = (_burst_cursor + 1) % _burst_pool.size()
-	burst.global_position = holder.global_position
+	burst.global_position = holder.global_position + Vector3(0.0, -LANTERN_TOP_RING_OFFSET, 0.0)
 	burst.restart()
 	burst.emitting = true
 
@@ -323,16 +495,17 @@ func _load_meta() -> Dictionary:
 
 func _extract_mesh_and_mat(res_path: String) -> Dictionary:
 	var root_n: Node = null
-	var abs_p := ProjectSettings.globalize_path(res_path)
-	if FileAccess.file_exists(abs_p):
-		var doc := GLTFDocument.new()
-		var st := GLTFState.new()
-		if doc.append_from_file(abs_p, st) == OK:
-			root_n = doc.generate_scene(st)
-	if root_n == null and ResourceLoader.exists(res_path):
+	if ResourceLoader.exists(res_path):
 		var pk := ResourceLoader.load(res_path) as PackedScene
 		if pk != null:
 			root_n = pk.instantiate()
+	if root_n == null:
+		var abs_p := ProjectSettings.globalize_path(res_path)
+		if FileAccess.file_exists(abs_p):
+			var doc := GLTFDocument.new()
+			var st := GLTFState.new()
+			if doc.append_from_file(abs_p, st) == OK:
+				root_n = doc.generate_scene(st)
 	var out := {"mesh": null, "mat": null}
 	if root_n != null:
 		var stack: Array[Node] = [root_n]
@@ -352,7 +525,7 @@ func _extract_mesh_and_mat(res_path: String) -> Dictionary:
 func get_lantern_positions() -> Array[Vector3]:
 	var out: Array[Vector3] = []
 	for e in _lanterns:
-		out.append((e["node"] as Node3D).global_position)
+		out.append((e["node"] as Node3D).global_position + Vector3(0.0, -LANTERN_TOP_RING_OFFSET, 0.0))
 	return out
 
 

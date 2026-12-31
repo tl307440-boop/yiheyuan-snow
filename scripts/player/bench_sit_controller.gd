@@ -274,7 +274,7 @@ func _start_sit_down(spot: Dictionary, instant: bool) -> void:
 	var spot_pos: Vector3 = spot.get("position", Vector3(1.86, 0.0, -30.0))
 	var seat_h: float = float(spot.get("seat_height", 0.6575))
 	var eye_y := spot_pos.y + seat_h + 0.58
-	if spot_pos.y >= 0.85:
+	if seat_h <= 0.01:
 		eye_y = spot_pos.y
 	_sit_anchor_eye = Vector3(spot_pos.x, eye_y, spot_pos.z)
 
@@ -426,6 +426,8 @@ func _update_proximity() -> void:
 	var best_spot: Dictionary = {}
 	for spot in _bench_spots:
 		var sp: Vector3 = spot.get("position", Vector3.ZERO)
+		if absf(p.y - sp.y) > 1.25:
+			continue
 		var d := Vector2(p.x - sp.x, p.z - sp.z).length()
 		if d < best_dist:
 			best_dist = d

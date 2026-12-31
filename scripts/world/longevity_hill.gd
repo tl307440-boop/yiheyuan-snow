@@ -1378,6 +1378,12 @@ func _load_json_meta(res_path: String) -> Dictionary:
 
 
 func _load_glb_scene_disk_first(res_path: String) -> Node3D:
+	# Prefer pre-imported VRAM-compressed PackedScene for fast startup & S3TC/BPTC VRAM savings;
+	# fall back to GLTFDocument only if un-imported.
+	if ResourceLoader.exists(res_path):
+		var pk := ResourceLoader.load(res_path) as PackedScene
+		if pk != null:
+			return pk.instantiate() as Node3D
 	var abs_p := ProjectSettings.globalize_path(res_path)
 	if FileAccess.file_exists(abs_p):
 		var doc := GLTFDocument.new()
@@ -1386,10 +1392,6 @@ func _load_glb_scene_disk_first(res_path: String) -> Node3D:
 			var sc := doc.generate_scene(st) as Node3D
 			if sc != null:
 				return sc
-	if ResourceLoader.exists(res_path):
-		var pk := ResourceLoader.load(res_path) as PackedScene
-		if pk != null:
-			return pk.instantiate() as Node3D
 	return null
 
 

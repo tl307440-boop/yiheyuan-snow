@@ -254,17 +254,12 @@ func _run_b3_shots(atmo: Node) -> void:
 	_aim_cam(Vector3(7.1, 2.25, -60.6), Vector3(15.2, 1.55, -70.0), 50.0)
 	await _save("04_b3_bronze_ox_bridge_night")
 
-	# Shot 05: Verify BoatRideController moored -> cruise state live
+	# Shot 05: Verify Qingyanfang Marble Boat is stationary & walkable (no BoatRideController teleport)
 	var pier := _main_scene.get_node_or_null("MarbleBoatPier")
 	var ride := pier.find_child("BoatRideController", true, false) if pier != null else null
-	var boat := pier.find_child("QingyanfangMarbleBoat", true, false) as Node3D if pier != null else null
-	if ride != null and boat != null:
-		var p_dock := boat.global_position
-		ride.call("set_cruising", true)
-		await _step_frames(18)
-		var p_cruise := boat.global_position
-		print("BOAT_CRUISE_OK moved_m=%.2f cruising=%s" % [p_dock.distance_to(p_cruise), str(ride.call("is_cruising"))])
-		ride.call("set_cruising", false)
+	var deck := pier.find_child("MarbleBoatPavedDeck", true, false) if pier != null else null
+	var bow_seat := pier.find_child("BoatBowSeat", true, false) if pier != null else null
+	print("BOAT_WALKABLE_OK no_ride=%s paved_deck=%s bow_seat=%s" % [str(ride == null), str(deck != null), str(bow_seat != null)])
 
 
 func _run_b2_v2_shots(atmo: Node) -> void:

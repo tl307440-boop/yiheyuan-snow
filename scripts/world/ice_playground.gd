@@ -44,8 +44,8 @@ func _build_play_ice_detail() -> void:
 	detail.name = "PlayIceDetail"
 	var plane := PlaneMesh.new()
 	plane.size = Vector2(84.0, 108.0)
-	plane.subdivide_width = 336
-	plane.subdivide_depth = 432
+	plane.subdivide_width = 168
+	plane.subdivide_depth = 216
 	detail.mesh = plane
 	if mat is ShaderMaterial:
 		var detail_mat := (mat as ShaderMaterial).duplicate() as ShaderMaterial
@@ -206,8 +206,23 @@ func _build_shore_snow_patches() -> void:
 		var mi := MeshInstance3D.new()
 		mi.mesh = _snow_mound_mesh(spec[1])
 		mi.material_override = snow
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		patch.add_child(mi)
+	_batch_static_child(holder, "BatchedShoreSnowPatches", "ShoreSnow")
+
+
+func _batch_static_child(holder: Node3D, batch_name: String, prefix: String) -> void:
+	var batch_root := Node3D.new()
+	batch_root.name = batch_name
+	holder.add_child(batch_root)
+	var skips: Array[Node] = [batch_root]
+	CorridorBuilder.batch_subtree_meshes(
+		holder,
+		skips,
+		LakesideBuilder.LAKESIDE_NO_SHADOW_TOKENS,
+		batch_root,
+		prefix
+	)
 
 
 func _snow_mound_mesh(size: Vector3) -> ArrayMesh:
@@ -216,8 +231,8 @@ func _snow_mound_mesh(size: Vector3) -> ArrayMesh:
 	var hx := size.x * 0.5
 	var hz := size.z * 0.5
 	var h := size.y
-	var segs_x := 28
-	var segs_z := 36
+	var segs_x := 14
+	var segs_z := 18
 	for iz in range(segs_z):
 		for ix in range(segs_x):
 			var u0 := float(ix) / float(segs_x)
@@ -287,8 +302,9 @@ func _build_open_ice_snow_drifts() -> void:
 			var span := 1.62 + mask * 0.92 + rng.randf_range(-0.18, 0.28)
 			mi.mesh = _snow_mound_mesh(Vector3(span, 0.142 + mask * 0.078, span * rng.randf_range(1.12, 1.68)))
 			mi.material_override = snow
-			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			patch.add_child(mi)
+	_batch_static_child(holder, "BatchedIceDrifts", "IceDrift")
 
 
 func _build_ice_grind_rails() -> void:
@@ -310,6 +326,7 @@ func _build_ice_grind_rails() -> void:
 	]
 	for spec in runs:
 		_add_grind_rail(holder, spec[0], spec[1], String(spec[2]), spec[3], spec[4], marble, coping, relief, snow)
+	_batch_static_child(holder, "BatchedIceGrindRails", "IceRail")
 
 
 func _add_grind_rail(
